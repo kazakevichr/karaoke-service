@@ -45,19 +45,80 @@ async function apiGetTracks() {
   }
   return r.json();
 }
+/* Раунды хранятся на сервере одним документом с номером версии (_rev).
+   Страница помнит, какую версию видела, и сохраняет только поверх неё.
+   Если документ тем временем поменяли в другой вкладке (или банк треков
+   убрал удалённый трек с чисел), сервер отвечает 409 и присылает свежую
+   версию — страница её показывает через window.onSettingsConflict, а не
+   затирает чужую работу своей устаревшей копией. */
+let settingsRevSeen = 0;
 async function apiGetSettings() {
-  const r = await fetch('/api/settings');
+  const r = await fetch('/api/settings', { cache: 'no-store' });
   if (!r.ok) { redirectOnAuthError(r); return null; }
-  return r.json();
+  const data = await r.json();
+  settingsRevSeen = data && Number.isInteger(data._rev) ? data._rev : 0;
+  return data;
 }
-// Fire-and-forget, как и раньше — не блокируем интерфейс на каждое действие.
-// При одновременной работе нескольких администраторов с разных
-// устройств/страниц возможна гонка (кто сохранил последним — тот и победил),
-// это сознательное упрощение, не полноценная синхронизация в реальном времени.
+// Интерфейс на сохранение не ждёт. Сохранения идут строго по одному: пока
+// одно в пути, следующие копятся, и потом уходит одно — с последним
+// состоянием. keepalive — чтобы запрос не обрывался, если сразу после
+// клика обновить страницу или перейти на другую.
+const settingsSave = { busy: false, next: null, waiters: [] };
 function apiSaveSettings(settings) {
-  fetch('/api/settings', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(settings) })
-    .catch(e => console.error('Не удалось сохранить настройки на сервере:', e));
+  settingsSave.next = settings;
+  if (!settingsSave.busy) pumpSettingsSave();
 }
+async function pumpSettingsSave() {
+  settingsSave.busy = true;
+  while (settingsSave.next) {
+    const s = settingsSave.next;
+    settingsSave.next = null;
+    const body = JSON.stringify(Object.assign({}, s, { _rev: settingsRevSeen }));
+    try {
+      const r = await fetch('/api/settings', {
+        method: 'PUT', headers: { 'Content-Type': 'application/json' }, body,
+        keepalive: body.length < 60000,
+      });
+      if (r.ok) {
+        const d = await r.json().catch(() => ({}));
+        if (Number.isInteger(d.rev)) settingsRevSeen = d.rev;
+      } else if (r.status === 409) {
+        const d = await r.json().catch(() => ({}));
+        settingsSave.next = null;
+        const fresh = d.current || null;
+        settingsRevSeen = fresh && Number.isInteger(fresh._rev) ? fresh._rev : 0;
+        if (typeof window.onSettingsConflict === 'function') window.onSettingsConflict(fresh);
+      } else if (!redirectOnAuthError(r)) {
+        console.error('Не удалось сохранить раунды на сервере:', r.status);
+      }
+    } catch (e) {
+      console.error('Не удалось сохранить раунды на сервере:', e);
+    }
+  }
+  settingsSave.busy = false;
+  settingsSave.waiters.splice(0).forEach(f => f());
+}
+// Дождаться, пока всё сохранено, — перед переходом на другую страницу.
+function flushSettings() {
+  return settingsSave.busy ? new Promise(res => settingsSave.waiters.push(res)) : Promise.resolve();
+}
+async function goTo(url) { await flushSettings(); location.href = url; }
+// Вернулись на вкладку — подтянуть раунды, если их поменяли в другой.
+// Так устаревшая вкладка показывает свежую расстановку ещё до первого клика.
+document.addEventListener('visibilitychange', async () => {
+  if (document.visibilityState !== 'visible' || settingsSave.busy) return;
+  if (typeof window.onSettingsConflict !== 'function') return;
+  try {
+    const r = await fetch('/api/settings', { cache: 'no-store' });
+    if (!r.ok) return;
+    const fresh = await r.json();
+    const rev = fresh && Number.isInteger(fresh._rev) ? fresh._rev : 0;
+    if (rev !== settingsRevSeen && !settingsSave.busy) {
+      settingsRevSeen = rev;
+      window.onSettingsConflict(fresh, 'refresh');
+    }
+  } catch (e) { /* нет связи — покажем, что есть */ }
+});
 // Новая категория банка. Категории общие для всех и лежат у администратора,
 // поэтому отдельным запросом, а не вместе с раундами (у ведущего они свои).
 function apiAddCategory(name) {

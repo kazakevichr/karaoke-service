@@ -307,8 +307,18 @@ $('btnRandom').onclick = () => {
   if(el){ el.classList.add('last'); el.scrollIntoView({block:'center'}); }
   say('gStatus',`Выпало число ${n}`);
 };
-$('btnToSetup').onclick = () => { location.href = '/setup'; };
-$('btnOffline').onclick = () => { location.href = '/offline'; };
+$('btnToSetup').onclick = () => goTo('/setup');
+$('btnOffline').onclick = () => goTo('/offline');
+// Раунды поменялись в другой вкладке — показываем свежую расстановку.
+window.onSettingsConflict = (fresh, why) => {
+  if(!fresh || !fresh.rounds) return;
+  const cats = settings.categories;
+  settings = fresh;
+  if(!settings.categories || !settings.categories.length) settings.categories = cats;
+  if(!settings.rounds[settings.activeRound]) settings.activeRound = 0;
+  renderRoundTabs(); renderGrid();
+  if(why !== 'refresh') say('gStatus', 'Раунды успели измениться в другой вкладке — показана свежая расстановка. Повторите последнее действие.', true);
+};
 $('btnLogout').onclick = async () => { await fetch('/api/logout', { method:'POST' }); location.href = '/login'; };
 function toggleFull(){ if(!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); }
 $('btnFullG').onclick=toggleFull; $('btnFullP').onclick=toggleFull;
@@ -596,6 +606,7 @@ async function renderSavedGames(){
     const row=document.createElement('div'); row.className='sg-row';
     row.innerHTML=`<div class="tt">${escapeHtml(g.name)}<small>${new Date(g.createdAt).toLocaleString('ru')} · ${g.roundsCount} раунд(ов) · ${g.trackCount} треков</small>
         <small data-dl-status style="display:block">${onComputer.has(g.id)?'✓ Сохранена на этом компьютере':''}</small></div>
+      <button class="sec" data-edit title="Вернуть раскладку этой игры в раунды, чтобы поправить и сохранить заново">Открыть для правки</button>
       <button class="sec" data-list title="Блок, номер, название, исполнитель + проверка на повторы">Список треков</button>
       <button class="sec" data-dl>Сохранить на этот компьютер</button>
       <button class="gh" data-del>Удалить</button>`;
@@ -604,6 +615,7 @@ async function renderSavedGames(){
     // Здесь — «посмотреть»: список открывается соседней вкладкой прямо в
     // браузере. Кнопка «скачать .txt файлом» живёт в модалке бланков.
     row.querySelector('[data-list]').onclick=()=>openTrackList(g.id);
+    row.querySelector('[data-edit]').onclick=()=>loadSavedGameIntoRounds(g);
     row.querySelector('[data-del]').onclick=async()=>{
       if(!confirm(`Удалить сохранённую игру «${g.name}»? На компьютерах, где она уже сохранена для игры без интернета, она останется — убрать её оттуда можно на странице «Без интернета».`)) return;
       await apiDeleteSavedGame(g.id);
@@ -611,6 +623,29 @@ async function renderSavedGames(){
     };
     box.appendChild(row);
   });
+}
+/* Сохранённая игра — неизменный снимок. Чтобы её поправить, раскладку
+   возвращают в раунды: дальше как обычно — «⚙ Настройка», правка, и
+   «Сохранить игру» уже исправленной (старую можно удалить). */
+async function loadSavedGameIntoRounds(g){
+  const hasWork = settings.rounds.some(r=>Object.values(r.map||{}).some(Boolean));
+  if(hasWork && !confirm(`Текущая расстановка раундов заменится раскладкой игры «${g.name}», отметки сыгранного сбросятся. Сама сохранённая игра не изменится. Продолжить?`)) return;
+  try{
+    const r=await fetch('/api/saved-games/'+encodeURIComponent(g.id));
+    if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||'не удалось открыть игру');
+    const data=await r.json();
+    const rounds=(data.rounds||[]).map(rr=>Object.assign(freshRound(), { category: rr.category||'', size: +rr.size||30, map: Object.assign({}, rr.map||{}) }));
+    while(rounds.length<3) rounds.push(freshRound());
+    settings.rounds=rounds; settings.activeRound=0;
+    apiSaveSettings(settings);
+    $('savedGamesView').classList.remove('on');
+    renderRoundTabs(); renderGrid();
+    // Ссылки на аудио сервер выдаёт только для треков из текущих раундов —
+    // после сохранения перечитываем банк, чтобы новые треки играли.
+    await flushSettings();
+    try{ bank=await apiGetTracks(); renderGrid(); }catch(e){ console.error(e); }
+    say('gStatus', `Игра «${g.name}» в раундах — поправьте в «⚙ Настройка» и нажмите «Сохранить игру»`);
+  }catch(e){ say('savedGamesStatus', 'Не получилось: '+e.message); }
 }
 $('btnSavedGames').onclick=()=>{ $('savedGamesView').classList.add('on'); renderSavedGames(); };
 $('btnSavedGamesClose').onclick=()=>$('savedGamesView').classList.remove('on');

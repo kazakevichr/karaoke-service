@@ -843,6 +843,7 @@ app.delete('/api/tracks/:id', requireBank, async (req, res) => {
       if (existing.photoKey) await s3Delete(existing.photoKey);
     }
     db.prepare('DELETE FROM tracks WHERE id = ?').run(id);
+    removeTrackFromAllRounds(id);
     res.json({ ok: true });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
@@ -869,26 +870,77 @@ app.post('/api/categories', requireBank, (req, res) => {
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
+/* Раунды каждая страница (игра, настройка, банк) держит у себя целиком и
+   при любом действии отправляет обратно весь документ. Раньше сервер
+   принимал любой — и вкладка, открытая час назад, одним кликом затирала
+   свежую расстановку: «после обновления страницы треки пропали». Теперь у
+   документа есть номер версии (_rev): страница присылает номер той версии,
+   которую видела, и если с тех пор кто-то успел сохранить свою — запись
+   отклоняется (409), а страница получает свежий документ и перерисовывается.
+   Категории сюда не входят: их заводят только через POST /api/categories,
+   поэтому у администратора они всегда берутся из базы, а не со страницы. */
+function saveOwnerSettings(user, doc) {
+  if (user.role === 'admin') {
+    db.prepare('INSERT INTO settings (id, data) VALUES (1, ?) ON CONFLICT(id) DO UPDATE SET data = excluded.data')
+      .run(JSON.stringify(doc));
+  } else {
+    db.prepare('INSERT INTO owner_settings (owner, data) VALUES (?, ?) ON CONFLICT(owner) DO UPDATE SET data = excluded.data')
+      .run(user.owner, JSON.stringify(doc));
+  }
+}
+const settingsRev = doc => (doc && Number.isInteger(doc._rev) ? doc._rev : 0);
+
 app.get('/api/settings', requirePlayer, (req, res) => {
-  res.json(loadOwnerSettings(req.user));
+  const doc = loadOwnerSettings(req.user);
+  res.json(doc ? Object.assign({}, doc, { _rev: settingsRev(doc) }) : null);
 });
 app.put('/api/settings', requirePlayer, (req, res) => {
   try {
-    if (req.user.role === 'admin') {
-      db.prepare(`
-        INSERT INTO settings (id, data) VALUES (1, ?)
-        ON CONFLICT(id) DO UPDATE SET data = excluded.data
-      `).run(JSON.stringify(req.body || {}));
-    } else {
-      const { categories, ...own } = req.body || {};
-      db.prepare(`
-        INSERT INTO owner_settings (owner, data) VALUES (?, ?)
-        ON CONFLICT(owner) DO UPDATE SET data = excluded.data
-      `).run(req.user.owner, JSON.stringify(own));
+    const { categories, _rev, ...own } = req.body || {};
+    let conflict = null, rev = 0;
+    db.transaction(() => {
+      const current = loadOwnerSettings(req.user);
+      const currentRev = settingsRev(current);
+      if (_rev !== currentRev) { conflict = current; return; }
+      rev = currentRev + 1;
+      const doc = Object.assign({}, own, { _rev: rev });
+      if (req.user.role === 'admin') doc.categories = bankCategories();
+      saveOwnerSettings(req.user, doc);
+    })();
+    if (conflict) {
+      return res.status(409).json({
+        error: 'Раунды уже изменены в другой вкладке или на другой странице',
+        current: conflict ? Object.assign({}, conflict, { _rev: settingsRev(conflict) }) : null,
+      });
     }
-    res.json({ ok: true });
+    res.json({ ok: true, rev });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
+
+/* Трек удалили из банка — убираем его с чисел во всех раундах у всех, кто
+   его поставил (у администратора и у каждого ведущего). Раньше это делала
+   страница банка, отправляя свою копию раундов целиком, — и заодно
+   затирала всё, что расставили после того, как банк был открыт. */
+function removeTrackFromAllRounds(trackId) {
+  const clean = doc => {
+    let changed = false;
+    (doc.rounds || []).forEach(r => Object.keys(r.map || {}).forEach(n => {
+      if (r.map[n] === trackId) { delete r.map[n]; changed = true; }
+    }));
+    if (changed) doc._rev = settingsRev(doc) + 1;
+    return changed;
+  };
+  db.transaction(() => {
+    const admin = adminSettings();
+    if (admin && clean(admin)) {
+      db.prepare('UPDATE settings SET data = ? WHERE id = 1').run(JSON.stringify(admin));
+    }
+    db.prepare('SELECT owner, data FROM owner_settings').all().forEach(row => {
+      const doc = JSON.parse(row.data);
+      if (clean(doc)) db.prepare('UPDATE owner_settings SET data = ? WHERE owner = ?').run(JSON.stringify(doc), row.owner);
+    });
+  })();
+}
 
 /* ---- API: сохранённые игры ----
    "Сохранить игру" фиксирует текущую раскладку треков по числам в раундах как
@@ -956,6 +1008,18 @@ app.get('/api/saved-games', requirePlayer, (req, res) => {
       const roundSizes = nonEmpty.map(rr => new Set(Object.values(rr.map || {}).filter(Boolean)).size);
       return { id: r.id, name: r.name, createdAt: r.createdAt, roundsCount, trackCount, roundSizes };
     }));
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+/* Раскладка сохранённой игры — чтобы вернуть её в раунды и продолжить
+   правку. Снимок в базе при этом не меняется: исправленную раскладку
+   сохраняют заново, отдельной игрой. */
+app.get('/api/saved-games/:id', requirePlayer, (req, res) => {
+  try {
+    const row = ownGame(req, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Игра не найдена' });
+    const data = JSON.parse(row.data);
+    res.json({ id: row.id, name: row.name, createdAt: row.createdAt, rounds: data.rounds || [] });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
@@ -1105,6 +1169,22 @@ app.post('/api/transcribe', requireBank, (req, res) => {
   });
 });
 
+// Кириллица — русский. Латиница с обычными английскими словами —
+// английский. Другая латиница (испанский и т.п.) — пусть модель определит
+// сама. Без текста — русский, как раньше.
+const EN_WORDS = new Set(['the', 'you', 'i', 'me', 'my', 'and', 'to', 'a', 'it', 'in', 'on', 'your', 'we',
+  'love', 'baby', 'oh', 'yeah', "i'm", "don't", 'is', 'be', 'all', 'just', 'like', 'so', 'na', 'what', 'can']);
+function guessLanguage(text) {
+  const t = String(text || '');
+  const cyr = (t.match(/[а-яё]/gi) || []).length;
+  const lat = (t.match(/[a-z]/gi) || []).length;
+  if (!cyr && !lat) return 'ru';
+  if (cyr >= lat) return 'ru';
+  const words = t.toLowerCase().match(/[a-z']+/g) || [];
+  const en = words.filter(w => EN_WORDS.has(w)).length;
+  return words.length && en / words.length >= 0.08 ? 'en' : null;
+}
+
 async function transcribeHandler(req, res) {
   try {
     if (!req.file) return res.status(400).json({ error: 'Файл не получен' });
@@ -1120,7 +1200,10 @@ async function transcribeHandler(req, res) {
     form.append('model', 'whisper-1');
     form.append('response_format', 'verbose_json');
     form.append('timestamp_granularities[]', 'word');
-    form.append('language', 'ru');
+    // Язык — по тексту песни. Раньше всегда стоял русский, и английские
+    // песни распознавались как русская тарабарщина: синхрон 0%.
+    const language = guessLanguage(hint);
+    if (language) form.append('language', language);
     form.append('temperature', '0');
     if (hint) form.append('prompt', hint);
 
@@ -1191,10 +1274,10 @@ async function getSpotifyToken() {
 // только если Spotify недоступен (например, требует Premium у владельца
 // приложения) или ничего не нашёл. Токен YANDEX_MUSIC_TOKEN опционален —
 // поиск и метаданные у Яндекса по большей части доступны и анонимно.
-function runYandexScript(mode, query) {
+function runYandexScript(mode, ...args) {
   return new Promise((resolve, reject) => {
     const scriptPath = path.join(__dirname, 'scripts', 'ym_lookup.py');
-    const proc = spawn('python3', [scriptPath, mode, query]);
+    const proc = spawn('python3', [scriptPath, mode, ...args.map(a => String(a == null ? '' : a))]);
     let stdout = '', stderr = '';
     proc.stdout.on('data', d => { stdout += d; });
     proc.stderr.on('data', d => { stderr += d; });
@@ -1247,6 +1330,26 @@ app.get('/api/search-track', requireBank, async (req, res) => {
   } catch (e) {
     console.error(e);
     return res.status(502).json({ error: 'Spotify и Яндекс.Музыка недоступны: ' + e.message });
+  }
+});
+
+/* Один трек под «исполнитель — название» для массовой загрузки: метаданные,
+   обложка и текст — всё с ОДНОГО и того же трека Яндекс.Музыки, и это не
+   кавер. Аудио потом качается по его trackId (/api/fetch-audio?ym=…), чтобы
+   не искать заново и не получить другую запись. Если оригинала нет —
+   404 с понятной причиной, а не первый попавшийся кавер. */
+app.get('/api/match-track', requireBank, async (req, res) => {
+  const artist = (req.query.artist || '').trim();
+  const title = (req.query.title || '').trim();
+  if (!title) return res.status(400).json({ error: 'Нужно название трека' });
+  try {
+    const result = await runYandexScript('match', artist, title);
+    if (result.track) return res.json({ track: result.track });
+    if (result.notFound) return res.status(404).json({ error: result.error, coversOnly: !!result.coversOnly });
+    return res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + (result.error || 'нет ответа') });
+  } catch (e) {
+    console.error(e);
+    return res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + e.message });
   }
 });
 
@@ -1430,6 +1533,39 @@ function extractLyricsHeuristic(html, requireCyrillic) {
   return best.join('\n');
 }
 
+/* Проверка, что найденное — вообще текст песни. Эвристика «самый длинный
+   блок коротких строк» раньше охотно принимала алфавит («А / Б / В…»),
+   список песен со страницы исполнителя и рецепты. Признаки мусора:
+   строки идут по алфавиту (так устроены и алфавит, и списки названий),
+   много строк из одной-двух букв, много строк с цифрами (граммы, ложки;
+   пометки повторов вроде «(x2)» не в счёт). */
+function looksLikeSongText(text) {
+  const lines = String(text || '').split('\n').map(s => s.trim()).filter(Boolean);
+  if (lines.length < 8) return false;
+  // Одинаковые соседние строки (припев «essa negra… / essa negra…») не в счёт.
+  let rising = 0, pairs = 0;
+  for (let i = 1; i < lines.length; i++) {
+    const c = lines[i - 1].localeCompare(lines[i], 'ru', { sensitivity: 'base' });
+    if (c !== 0) { pairs++; if (c < 0) rising++; }
+  }
+  if (pairs >= 7 && rising / pairs >= 0.85) return false;
+  const tiny = lines.filter(l => l.replace(/[^a-zа-яё0-9]/gi, '').length <= 1).length;
+  if (tiny / lines.length > 0.2) return false;
+  const withDigits = lines.filter(l => /\d/.test(l.replace(/[xх×]\s*\d+/gi, ''))).length;
+  if (withDigits / lines.length > 0.3) return false;
+  return true;
+}
+const songKey = s => String(s || '').toLowerCase().replace(/ё/g, 'е')
+  .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ').replace(/[^a-zа-я0-9]/g, '');
+// Страница должна быть про эту песню: название — в <title> или <h1>.
+function pageIsAboutSong(html, title) {
+  const t = songKey(title);
+  if (!t) return false;
+  const head = [/<title[^>]*>([\s\S]*?)<\/title>/i, /<h1[^>]*>([\s\S]*?)<\/h1>/i]
+    .map(re => (html.match(re) || [])[1] || '').join(' ').replace(/<[^>]+>/g, ' ');
+  return songKey(head).includes(t);
+}
+
 async function trySearchWeb(artist, title) {
   try {
     const q = encodeURIComponent(`${artist} ${title} текст песни`);
@@ -1452,14 +1588,15 @@ async function trySearchWeb(artist, title) {
         // парсером вместо общей эвристики «похоже на текст песни».
         if (candidate.includes('genius.com')) {
           const lyrics = await tryGeniusPage(candidate);
-          if (lyrics) return { lyrics, sourceUrl: candidate };
+          if (lyrics && looksLikeSongText(lyrics)) return { lyrics, sourceUrl: candidate };
           continue;
         }
         const pageR = await fetch(candidate, { headers });
         if (!pageR.ok) continue;
         const pageHtml = await pageR.text();
+        if (!pageIsAboutSong(pageHtml, title)) continue;
         const lyrics = extractLyricsHeuristic(pageHtml, requireCyrillic);
-        if (lyrics) return { lyrics, sourceUrl: candidate };
+        if (lyrics && looksLikeSongText(lyrics)) return { lyrics, sourceUrl: candidate };
       } catch { /* пробуем следующую ссылку */ }
     }
     return null;
@@ -1469,50 +1606,48 @@ async function trySearchWeb(artist, title) {
   }
 }
 
-// Текст песни: порядок источников зависит от языка. lyrics.ovh — англоязычная
-// база с нечётким сопоставлением по названию: для русских треков она нередко
-// подсовывала текст совсем другой песни с похожим названием, поэтому для
-// кириллицы её пропускаем и идём сразу в Яндекс.Музыку — тот же лицензированный
-// источник текста, что показывает сам сервис (через scripts/ym_lookup.py,
-// официальный supplement-API трека, а не догадки по HTML). Дальше в любом
-// случае — веб-поиск (включая точный разбор Genius-страниц, если найдутся) и,
-// напоследок, Genius по официальному API (если когда-нибудь будет токен).
-// Если ни один источник не нашёл — фронт оставит поле пустым, текст впишется вручную.
+// Текст песни. Первым — Яндекс.Музыка: лицензированный текст ровно того
+// трека, который выбран по исполнителю и названию (не кавера). Если трек
+// уже известен (ym — его id из поиска), текст берётся прямо у него. Дальше —
+// lyrics.ovh (только для нерусских песен: русские он путал с похожими по
+// названию), веб-поиск и Genius, и всё найденное там проверяется на то, что
+// это вообще текст песни. Ничего не нашлось — 404, текст впишут вручную.
 app.get('/api/lyrics', requireBank, async (req, res) => {
   const artist = (req.query.artist || '').trim();
   const title = (req.query.title || '').trim();
-  if (!artist || !title) return res.status(400).json({ error: 'Нужны artist и title' });
+  const ymId = (req.query.ym || '').trim();
 
-  const isCyrillic = /[а-яё]/i.test(artist + title);
-
-  async function tryYandexLyrics() {
+  if (ymId && /^\d+(:\d+)?$/.test(ymId)) {
     try {
-      const result = await runYandexScript('lyrics', `${artist} ${title}`.trim());
-      if (!result.error && result.lyrics && result.lyrics.trim()) return result.lyrics.trim();
+      const r = await runYandexScript('lyrics_id', ymId);
+      if (r.lyrics && r.lyrics.trim()) return res.json({ lyrics: r.lyrics.trim(), source: 'yandex' });
     } catch (e) {
-      console.warn('Яндекс.Музыка (текст) недоступна:', e.message);
+      console.warn('Яндекс.Музыка (текст по id) недоступна:', e.message);
     }
-    return null;
   }
-
-  if (isCyrillic) {
-    const yandexLyrics = await tryYandexLyrics();
-    if (yandexLyrics) return res.json({ lyrics: yandexLyrics, source: 'yandex' });
-  }
+  if (!title) return res.status(400).json({ error: 'Нужно название трека' });
 
   try {
-    const r = await fetch(
-      `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
-    );
-    const data = await r.json().catch(() => ({}));
-    if (r.ok && data.lyrics) return res.json({ lyrics: data.lyrics.trim(), source: 'lyrics.ovh' });
+    const r = await runYandexScript('lyrics', artist, title);
+    if (r.lyrics && r.lyrics.trim()) return res.json({ lyrics: r.lyrics.trim(), source: 'yandex' });
   } catch (e) {
-    console.warn('lyrics.ovh недоступен:', e.message);
+    console.warn('Яндекс.Музыка (текст) недоступна:', e.message);
   }
+  if (!artist) return res.status(404).json({ error: 'Текст не найден' });
 
+  const isCyrillic = /[а-яё]/i.test(artist + title);
   if (!isCyrillic) {
-    const yandexLyrics = await tryYandexLyrics();
-    if (yandexLyrics) return res.json({ lyrics: yandexLyrics, source: 'yandex' });
+    try {
+      const r = await fetch(
+        `https://api.lyrics.ovh/v1/${encodeURIComponent(artist)}/${encodeURIComponent(title)}`
+      );
+      const data = await r.json().catch(() => ({}));
+      if (r.ok && data.lyrics && looksLikeSongText(data.lyrics)) {
+        return res.json({ lyrics: data.lyrics.trim(), source: 'lyrics.ovh' });
+      }
+    } catch (e) {
+      console.warn('lyrics.ovh недоступен:', e.message);
+    }
   }
 
   try {
@@ -1528,7 +1663,7 @@ app.get('/api/lyrics', requireBank, async (req, res) => {
 
   try {
     const geniusText = await tryGenius(artist, title);
-    if (geniusText) return res.json({ lyrics: geniusText, source: 'genius' });
+    if (geniusText && looksLikeSongText(geniusText)) return res.json({ lyrics: geniusText, source: 'genius' });
   } catch (e) {
     console.warn('Genius (текст) недоступен:', e.message);
   }
@@ -1591,10 +1726,10 @@ app.get('/api/search-youtube', requireBank, async (req, res) => {
    (ссылка) через «Искать варианты».
    ========================================================================== */
 // Запускает scripts/ym_lookup.py в режиме download: скачивает mp3 по пути outPath.
-function runYandexDownload(query, outPath) {
+function runYandexDownload(query, outPath, mode = 'download') {
   return new Promise((resolve) => {
     const scriptPath = path.join(__dirname, 'scripts', 'ym_lookup.py');
-    const proc = spawn('python3', [scriptPath, 'download', query, outPath]);
+    const proc = spawn('python3', [scriptPath, mode, query, outPath]);
     let stdout = '', stderr = '';
     proc.stdout.on('data', d => { stdout += d; });
     proc.stderr.on('data', d => { stderr += d; });
@@ -1633,6 +1768,26 @@ function spawnYtDlpTracked(args) {
 
 app.get('/api/fetch-audio', requireBank, async (req, res) => {
   const q = (req.query.q || '').trim();
+  const ymId = (req.query.ym || '').trim();
+
+  // Конкретный трек Яндекс.Музыки, уже выбранный /api/match-track: качаем
+  // именно его, без нового поиска и без YouTube — иначе можно получить
+  // другую запись, чем та, чьё название и текст записаны в банк.
+  if (ymId) {
+    if (!/^\d+(:\d+)?$/.test(ymId)) return res.status(400).json({ error: 'Некорректный id трека' });
+    const ymPath = path.join(os.tmpdir(), `ym-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
+    const ymResult = await runYandexDownload(ymId, ymPath, 'download_id');
+    if (ymResult && ymResult.ok) {
+      res.set('Content-Type', 'audio/mpeg');
+      const stream = fs.createReadStream(ymPath);
+      stream.pipe(res);
+      stream.on('close', () => fsp.unlink(ymPath).catch(() => {}));
+      return;
+    }
+    fsp.unlink(ymPath).catch(() => {});
+    return res.status(502).json({ error: (ymResult && ymResult.error) || 'Не удалось скачать из Яндекс.Музыки' });
+  }
+
   if (!q) return res.status(400).json({ error: 'Пустой запрос' });
 
   const isUrl = /^https?:\/\/(www\.)?(youtube\.com|youtu\.be)\//.test(q);

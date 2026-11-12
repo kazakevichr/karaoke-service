@@ -66,8 +66,8 @@
   <div class="fld"><label class="f">Чисел</label>
     <select id="rSize"><option>20</option><option>30</option><option>40</option><option>50</option><option selected>60</option></select>
   </div>
-  <button class="sec" id="btnStartRound">Разыграть раунд</button>
-  <button class="sec" id="btnAssign">Расставить треки</button>
+  <button class="sec" id="btnStartRound" title="Весь раунд сразу: случайные треки выбранной категории на все числа">Расставить автоматически</button>
+  <button class="sec" id="btnAssign" title="Поставить или заменить трек на отдельном числе">Поменять вручную</button>
   <div class="sp"></div>
   <span class="status" id="sStatus"></span>
   <button class="sec" id="btnToBank">Банк треков</button>
@@ -156,7 +156,7 @@ function renderGrid(){
 $('rCategory').onchange=()=>{
   if($('rCategory').value==='__new'){
     const n=prompt('Название новой категории (например: 90-е, Саундтреки)');
-    if(n && !settings.categories.includes(n)){ settings.categories.push(n); settings.categories.sort(); apiSaveSettings(settings); apiAddCategory(n); }
+    if(n && !settings.categories.includes(n)){ settings.categories.push(n); settings.categories.sort(); apiAddCategory(n); }
     fillCategorySelect($('rCategory'), true);
     $('rCategory').value = n || activeRound().category || settings.categories[0];
   }
@@ -194,12 +194,24 @@ $('btnAssign').onclick = () => {
   assignMode=!assignMode;
   document.body.classList.toggle('assign', assignMode);
   $('btnAssign').classList.toggle('on', assignMode);
-  $('btnAssign').textContent = assignMode?'Готово':'Расставить треки';
-  say('sStatus', assignMode?'Нажмите на число, чтобы назначить трек':'');
+  $('btnAssign').textContent = assignMode?'Готово':'Поменять вручную';
   renderGrid();
+  if(assignMode) say('sStatus','Нажмите на число, чтобы поставить или заменить трек. Весь раунд сразу — «Расставить автоматически».');
 };
-$('btnToBank').onclick = () => { location.href='/bank'; };
-$('btnToGame').onclick = () => { location.href='/'; };
+$('btnToBank').onclick = () => goTo('/bank');
+$('btnToGame').onclick = () => goTo('/');
+// Раунды поменялись в другой вкладке (или банк снял удалённый трек с
+// чисел) — показываем свежую расстановку вместо своей устаревшей.
+window.onSettingsConflict = (fresh, why) => {
+  if(!fresh || !fresh.rounds) return;
+  const cats = settings.categories;
+  settings = fresh;
+  if(!settings.categories || !settings.categories.length) settings.categories = cats;
+  if(!settings.rounds[settings.activeRound]) settings.activeRound = 0;
+  $('picker').classList.remove('on');
+  syncRoundControls(); renderRoundTabs(); renderGrid();
+  if(why !== 'refresh') say('sStatus', 'Раунды успели измениться в другой вкладке — показана свежая расстановка. Повторите последнее действие.', true);
+};
 
 /* ========== ВЫБОР ТРЕКА НА ЧИСЛО ========== */
 /* Весь банк — сотни треков, листать его ради одной замены неудобно. Поэтому

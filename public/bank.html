@@ -279,14 +279,18 @@
 <!-- ============ МАССОВАЯ ЗАГРУЗКА ============ -->
 <div class="sync" id="batchView">
   <h3>Массовая загрузка треков</h3>
-  <p>Одна песня — одна строка: «Исполнитель – Название» или ссылка на YouTube (до 60 строк).
-     Для каждой строки найдутся название, исполнитель, альбом, обложка и текст — трек сразу
-     попадёт в банк. Если трек не найдётся или не скачается — просто пропустится.</p>
-  <p style="color:var(--past)">Аудио сначала ищется в Яндекс.Музыке, и только если там не нашлось —
-     скачивается с YouTube (там скачивание сейчас часто блокируется серверами хостинга,
-     поэтому это запасной вариант). Если строка не нашлась ни там, ни там — она просто
-     пропустится, такой трек можно будет добавить вручную через «+ Новый трек».</p>
-  <textarea id="batchInput" class="full" style="height:150px" placeholder="Юрий Шатунов - Седая ночь&#10;Любэ - Конь&#10;https://www.youtube.com/watch?v=..."></textarea>
+  <p>Одна песня — одна строка: «Исполнитель – Название» (до 60 строк). Трек ищется в Яндекс.Музыке
+     строго у этого исполнителя: каверы, караоке и «tribute»-версии не берутся. Название, обложка,
+     текст и аудио — с одной и той же записи; исполнитель записывается так, как вы его написали.
+     Трек, который уже есть в банке, повторно не качается.</p>
+  <p style="color:var(--past)">У многих зарубежных хитов оригинала в Яндекс.Музыке нет — только каверы.
+     Такие строки пропустятся с пометкой; их можно добавить вручную через «+ Новый трек»
+     своим mp3-файлом.</p>
+  <textarea id="batchInput" class="full" style="height:150px" placeholder="Юрий Шатунов - Седая ночь&#10;Любэ - Конь&#10;Мари Краймбрери - Палево"></textarea>
+  <div style="margin:10px 0 2px">
+    <label class="f">Категории для новых треков — по ним работает «Расставить автоматически»</label>
+    <div id="batchCats" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:4px"></div>
+  </div>
   <div class="sync-actions">
     <button id="btnBatchStart">Скачать всё</button>
     <span class="status" id="batchProgress"></span>
@@ -352,8 +356,17 @@ function fillLibCatFilter(){
   settings.categories.forEach(c=>{ const o=document.createElement('option'); o.value=c; o.textContent=c; el.appendChild(o); });
   el.value=[...el.options].some(o=>o.value===cur)?cur:'';
 }
-$('btnToSetup').onclick = () => { location.href='/setup'; };
-$('btnToAdmin').onclick = () => { location.href='/admin'; };
+$('btnToSetup').onclick = () => goTo('/setup');
+$('btnToAdmin').onclick = () => goTo('/admin');
+// Раунды поменялись в другой вкладке — берём свежие (нужны только для
+// подсказок «трек стоит в раунде…»), категории оставляем банковские.
+window.onSettingsConflict = (fresh) => {
+  if(!fresh || !fresh.rounds) return;
+  const cats = settings.categories;
+  settings = fresh;
+  if(!settings.categories || !settings.categories.length) settings.categories = cats;
+  renderLib();
+};
 
 /* ========== БАНК ТРЕКОВ ========== */
 let libSortMode='alpha';
@@ -422,8 +435,8 @@ function renderLib(){
       const used2=roundsContaining(settings.rounds, t.id);
       const warn=used2.length?`\n\nТрек стоит в: ${used2.join(', ')} — эти числа освободятся.`:'';
       if(!confirm(`Удалить «${t.title||'без названия'}» из банка?${warn}`)) return;
+      // С чисел в раундах трек снимает сам сервер (у всех, кто его ставил).
       removeFromAllRounds(t.id);
-      apiSaveSettings(settings);
       await apiDeleteTrack(t.id); bank=await apiGetTracks();
       if(editing && editing.id===t.id){ editing=null; ensureEditing(); $('btnNewTrack').click(); }
       renderLib();
@@ -492,7 +505,7 @@ function renderEditorCategories(t){
 $('btnAddCategory').onclick=()=>{
   const name=$('eNewCategory').value.trim();
   if(!name) return say('eStatus','Впишите название категории', true);
-  if(!settings.categories.includes(name)){ settings.categories.push(name); settings.categories.sort(); apiSaveSettings(settings); apiAddCategory(name); }
+  if(!settings.categories.includes(name)){ settings.categories.push(name); settings.categories.sort(); apiAddCategory(name); renderBatchCategories(); }
   const t=ensureEditing(); t.categories=t.categories||[]; if(!t.categories.includes(name)) t.categories.push(name);
   $('eNewCategory').value='';
   renderEditorCategories(t);
@@ -625,7 +638,6 @@ $('btnDelTrack').onclick=async()=>{
   const warn = used.length ? `\n\nТрек стоит в: ${used.join(', ')} — эти числа освободятся.` : '';
   if(!confirm(`Удалить «${editing.title||'без названия'}» из банка?${warn}`)) return;
   removeFromAllRounds(editing.id);
-  apiSaveSettings(settings);
   await apiDeleteTrack(editing.id); bank=await apiGetTracks(); editing=null; ensureEditing();
   $('btnNewTrack').click(); say('eStatus','Удалено из банка');
 };
@@ -717,9 +729,24 @@ audio.addEventListener('ended', ()=>$('btnPlay').textContent='▶');
 window.addEventListener('resize', ()=>positionTrack(lastActive<0?0:lastActive));
 
 /* ========== МАССОВАЯ ЗАГРУЗКА ========== */
+let batchCats=null;
+function renderBatchCategories(){
+  const box=$('batchCats'); if(!box) return;
+  if(!batchCats) batchCats=settings.categories.includes('Общая') ? ['Общая'] : [];
+  batchCats=batchCats.filter(c=>settings.categories.includes(c));
+  box.innerHTML='';
+  settings.categories.forEach(c=>{
+    const chip=document.createElement('button'); chip.type='button';
+    chip.className='sec'+(batchCats.includes(c)?' on':''); chip.style.cssText='padding:6px 13px;font-size:13px';
+    chip.textContent=c;
+    chip.onclick=()=>{ const i=batchCats.indexOf(c); if(i>=0) batchCats.splice(i,1); else batchCats.push(c); renderBatchCategories(); };
+    box.appendChild(chip);
+  });
+}
 $('btnBatch').onclick=()=>{
   $('batchView').classList.add('on');
   $('batchList').innerHTML=''; $('batchProgress').textContent=''; $('batchInput').value='';
+  renderBatchCategories();
 };
 $('btnBatchClose').onclick=async()=>{
   if(batchRunning && !confirm('Загрузка ещё идёт — прервать?')) return;
@@ -727,63 +754,95 @@ $('btnBatchClose').onclick=async()=>{
   bank=await apiGetTracks(); renderLib();
 };
 function parseBatchLine(line){
-  const m=line.split(/\s+[-—]\s+/);
+  const m=line.split(/\s+[-–—]\s+/);
   if(m.length>=2) return { artist:m[0].trim(), title:m.slice(1).join(' - ').trim() };
   return { artist:'', title:line.trim() };
 }
-function findDuplicateTrack(title, artist){
-  const nt=norm(title||''), na=norm(artist||'');
-  if(!nt) return null;
-  return bank.find(t=>norm(t.title||'')===nt && norm(t.artist||'')===na);
-}
-async function downloadOneTrack(line){
-  const isUrl=/^https?:\/\//.test(line);
-  let title='', artist='', album='', cover='';
-
-  if(!isUrl){
-    const parsed=parseBatchLine(line);
-    title=parsed.title; artist=parsed.artist;
-    try{
-      const r=await fetch('/api/search-track?q='+encodeURIComponent(line));
-      const data=await r.json();
-      if(r.ok && data.tracks && data.tracks[0]){
-        title=data.tracks[0].title; artist=data.tracks[0].artist;
-        album=data.tracks[0].album; cover=data.tracks[0].cover;
-      }
-    }catch(e){ /* нет метаданных Spotify — используем то, что разобрали из строки */ }
+/* Сравнение для поиска повторов: кириллица в латиницу («Зиверт» = «Zivert»),
+   без «(feat. …)», «[Remix]» и знаков препинания. Повтор — то же название и
+   хотя бы один общий исполнитель («Rihanna» = «Rihanna, Calvin Harris»). */
+const TR={а:'a',б:'b',в:'v',г:'g',д:'d',е:'e',ё:'e',ж:'zh',з:'z',и:'i',й:'y',к:'k',л:'l',м:'m',н:'n',о:'o',п:'p',р:'r',с:'s',т:'t',у:'u',ф:'f',х:'h',ц:'ts',ч:'ch',ш:'sh',щ:'sch',ъ:'',ы:'y',ь:'',э:'e',ю:'yu',я:'ya'};
+const dupKey=s=>String(s||'').toLowerCase().split('').map(c=>TR[c]!==undefined?TR[c]:c).join('')
+  .replace(/x/g,'ks').replace(/kh/g,'h').replace(/w/g,'v').replace(/y/g,'i').replace(/[^a-z0-9]/g,'');
+const dupTitle=s=>dupKey(String(s||'').replace(/\([^)]*\)|\[[^\]]*\]/g,' ').split(/\s+[-–—]\s+/)[0].split(/\b(?:feat|ft)\.?\s/i)[0]);
+const dupArtists=s=>String(s||'').split(/\s*(?:,|&|\+|\/|\bfeat\.?|\bft\.?|\bx\b|\sи\s|\band\b|\bvs\.?)\s*/i).map(dupKey).filter(Boolean);
+// Похожесть строк 0…1 (расстояние Левенштейна): «rianna» ≈ «rihanna».
+function similarity(a,b){
+  if(a===b) return 1; if(!a||!b) return 0;
+  let prev=Array.from({length:b.length+1},(_,j)=>j);
+  for(let i=1;i<=a.length;i++){
+    const cur=[i];
+    for(let j=1;j<=b.length;j++) cur[j]=Math.min(prev[j]+1, cur[j-1]+1, prev[j-1]+(a[i-1]===b[j-1]?0:1));
+    prev=cur;
   }
+  return 1-prev[b.length]/Math.max(a.length,b.length);
+}
+function findDuplicateTrack(title, artist){
+  const nt=dupTitle(title);
+  if(!nt) return null;
+  const want=dupArtists(artist);
+  return bank.find(t=>{
+    if(dupTitle(t.title)!==nt) return false;
+    const have=dupArtists(t.artist);
+    if(!want.length || !have.length) return true;
+    return want.some(w=>have.some(h=>similarity(h,w)>=0.8 || (w.length>=4 && (h.includes(w)||w.includes(h)))));
+  });
+}
+const sameScript=(a,b)=>/[а-яё]/i.test(a||'')===/[а-яё]/i.test(b||'');
+async function downloadOneTrack(line, onStep){
+  const typed=parseBatchLine(line);
+  if(/^https?:\/\//.test(line)) throw new Error('ссылки больше не поддерживаются — напишите «Исполнитель – Название»');
+  if(!typed.title) throw new Error('пустая строка');
 
-  const dup=findDuplicateTrack(title, artist);
-  if(dup){ const err=new Error('уже есть в банке'); err.duplicate=true; throw err; }
+  // Повтор ищем ДО скачивания — по тому, как написано в строке…
+  let dup=findDuplicateTrack(typed.title, typed.artist);
+  if(dup){ const err=new Error(`уже есть в банке: ${dup.artist} — ${dup.title}`); err.duplicate=true; throw err; }
 
-  const audioQuery = isUrl ? line : `${artist} ${title}`.trim();
-  const audioResp=await fetch('/api/fetch-audio?q='+encodeURIComponent(audioQuery));
+  onStep('🔎 ищу в Яндекс.Музыке…');
+  const mr=await fetch(`/api/match-track?artist=${encodeURIComponent(typed.artist)}&title=${encodeURIComponent(typed.title)}`);
+  const md=await mr.json().catch(()=>({}));
+  if(!mr.ok || !md.track) throw new Error(md.error||'не найден');
+  const found=md.track;
+
+  // …и по тому, что нашлось (вдруг в банке он записан латиницей).
+  dup=findDuplicateTrack(found.title, found.artist);
+  if(dup){ const err=new Error(`уже есть в банке: ${dup.artist} — ${dup.title}`); err.duplicate=true; throw err; }
+
+  // Исполнитель — как написал человек (а не «Zivert» вместо «Зиверт»),
+  // название — из Яндекса (там правильный регистр), если оно на том же языке.
+  const artist = typed.artist || found.artist;
+  const title = sameScript(found.title, typed.title) ? found.title : typed.title;
+
+  onStep('⬇ скачиваю…');
+  const audioResp=await fetch('/api/fetch-audio?ym='+encodeURIComponent(found.trackId));
   if(!audioResp.ok){
     const d=await audioResp.json().catch(()=>({}));
     throw new Error(d.error||'не удалось скачать аудио');
   }
   const audioBlob=await audioResp.blob();
-  const ext = audioBlob.type.includes('webm') ? 'webm' : audioBlob.type.includes('mpeg') ? 'mp3' : 'm4a';
-  const audioFile=new File([audioBlob], `${(title||'track').replace(/[\\/:*?"<>|]/g,'')}.${ext}`, { type: audioBlob.type||'audio/mp4' });
+  const audioFile=new File([audioBlob], `${(title||'track').replace(/[\\/:*?"<>|]/g,'')}.mp3`, { type: audioBlob.type||'audio/mpeg' });
 
   let photoBlob=null;
-  if(cover){
+  if(found.cover){
     try{
-      const cr=await fetch('/api/cover-proxy?url='+encodeURIComponent(cover));
+      const cr=await fetch('/api/cover-proxy?url='+encodeURIComponent(found.cover));
       if(cr.ok) photoBlob=await resizePhotoBlob(await cr.blob());
     }catch(e){ /* обложка необязательна */ }
   }
 
-  let lyrics='';
-  if(artist && title){
+  // Текст — у той же записи; если у неё нет — общий поиск (с проверкой,
+  // что найдено именно про эту песню и это вообще текст).
+  let lyrics=found.lyrics||'';
+  if(!lyrics.trim()){
     try{
-      const lr=await fetch(`/api/lyrics?artist=${encodeURIComponent(artist)}&title=${encodeURIComponent(title)}`);
+      const lr=await fetch(`/api/lyrics?artist=${encodeURIComponent(found.artist)}&title=${encodeURIComponent(found.title)}`);
       if(lr.ok){ const ld=await lr.json(); lyrics=ld.lyrics||''; }
     }catch(e){ /* текст необязателен, впишется вручную позже */ }
   }
 
   let linesRes=[], syncPct=null;
   if(lyrics && lyrics.trim()){
+    onStep('🎤 синхронизирую текст…');
     try{
       const fd=new FormData(); fd.append('audio',audioFile,audioFile.name); fd.append('lyricsHint',lyrics.slice(0,800));
       const tr=await fetch('/api/transcribe',{method:'POST',body:fd});
@@ -797,10 +856,11 @@ async function downloadOneTrack(line){
   }
 
   const id=uid();
-  await apiSaveTrackMeta({ id, title: title||'Без названия', artist, album, hook:0,
-    lyrics, lines:linesRes, syncPct, categories:[], createdAt: Date.now() });
+  await apiSaveTrackMeta({ id, title: title||'Без названия', artist, album: found.album||'', hook:0,
+    lyrics, lines:linesRes, syncPct, categories:[...(batchCats||[])], createdAt: Date.now() });
   await apiUploadAudio(id, audioFile);
   if(photoBlob) await apiUploadPhoto(id, photoBlob);
+  return { artist, title, lyricsFound: !!lyrics.trim(), syncPct };
 }
 $('btnBatchStart').onclick=async()=>{
   const lines=$('batchInput').value.split('\n').map(s=>s.trim()).filter(Boolean).slice(0,60);
@@ -818,12 +878,15 @@ $('btnBatchStart').onclick=async()=>{
   let done=0, failed=0, skipped=0;
   for(let i=0;i<lines.length;i++){
     if(!batchRunning) break;
-    statusEls[i].textContent='⬇ скачивается...';
+    statusEls[i].textContent='⏳ начинаю…';
     $('batchProgress').textContent=`${done+failed+skipped}/${lines.length}`;
     try{
-      await downloadOneTrack(lines[i]);
+      const r=await downloadOneTrack(lines[i], t=>{ statusEls[i].textContent=t; });
       bank=await apiGetTracks();
-      statusEls[i].textContent='✅ готово'; done++;
+      statusEls[i].textContent = '✅ '+r.artist+' — '+r.title
+        + (!r.lyricsFound ? ' · текст не найден, впишите вручную'
+          : r.syncPct!=null && r.syncPct<55 ? ` · синхрон ${r.syncPct}%, проверьте` : '');
+      done++;
     }catch(e){
       if(e.duplicate){ statusEls[i].textContent='⏭ '+e.message; skipped++; }
       else {
@@ -836,7 +899,7 @@ $('btnBatchStart').onclick=async()=>{
 
   batchRunning=false; $('btnBatchStart').disabled=false;
   bank=await apiGetTracks(); renderLib();
-  $('batchProgress').textContent=`Готово: ${done} загружено, ${skipped} уже были в банке, ${failed} с ошибкой из ${lines.length}`;
+  $('batchProgress').textContent=`Готово: ${done} загружено, ${skipped} уже были в банке, ${failed} не найдено или с ошибкой — из ${lines.length}`;
 };
 
 /* ========== СИНХРОНИЗАЦИЯ ========== */
@@ -1037,7 +1100,9 @@ async function applySpotifyTrack(t){
     }catch(e){ console.error('Ошибка загрузки обложки:', e); }
   }
   try{
-    const r=await fetch(`/api/lyrics?artist=${encodeURIComponent(t.artist)}&title=${encodeURIComponent(t.title)}`);
+    // trackId — тот самый трек из выдачи: текст берётся прямо у него.
+    const r=await fetch(`/api/lyrics?artist=${encodeURIComponent(t.artist)}&title=${encodeURIComponent(t.title)}`
+      + (t.trackId ? `&ym=${encodeURIComponent(t.trackId)}` : ''));
     if(r.ok){ const data=await r.json(); if(data.lyrics){ $('eLyrics').value=data.lyrics; gotLyrics=true; } }
   }catch(e){ console.error('Ошибка загрузки текста:', e); }
   $('spotifyResults').style.display='none';
