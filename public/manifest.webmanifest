@@ -4,7 +4,7 @@
   "start_url": "/offline",
   "scope": "/",
   "display": "standalone",
-  "background_color": "#0d0b1a",
-  "theme_color": "#0d0b1a",
+  "background_color": "#0a0e19",
+  "theme_color": "#0a0e19",
   "icons": [{ "src": "/icon.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any" }]
 }

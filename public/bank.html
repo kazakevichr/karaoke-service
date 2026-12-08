@@ -5,32 +5,35 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Музыкальное лото — банк треков</title>
 <style>
-  :root { --bg:#0d0b1a; --bg2:#171332; --accent:#ff2e63; --accent2:#3b82f6;
-          --dim:#4a4868; --past:#8a87b8; --card:#1e1a3d; }
+  @font-face { font-family:'Sofia Sans'; font-weight:400; font-display:swap; src:url(/fonts/SofiaSans-400.ttf); }
+  @font-face { font-family:'Sofia Sans'; font-weight:600; font-display:swap; src:url(/fonts/SofiaSans-600.ttf); }
+  /* Цвета и шрифт — те же, что у игры, см. game.css. --err — текст ошибки: красный на тёмном читается плохо. */
+  :root { color-scheme:dark; --bg:#0a0e19; --accent:#d92d45; --accent2:#2f5bf0; --err:#f0a83a;
+          --dim:#56607a; --past:#a0a9bc; --card:#172036; }
   * { box-sizing:border-box; }
   html,body { margin:0; height:100%; overflow:hidden;
-    background:radial-gradient(ellipse at 50% 0%, var(--bg2) 0%, var(--bg) 70%);
-    font-family:'Segoe UI',Arial,sans-serif; color:#fff; }
+    background:var(--bg);
+    font-family:'Sofia Sans','Segoe UI',Arial,sans-serif; color:#fff; }
   .view { display:none; height:100vh; flex-direction:column; }
   .view.on { display:flex; }
 
-  .top { padding:12px 20px; background:rgba(0,0,0,.35); border-bottom:1px solid rgba(255,255,255,.08);
+  .top { padding:12px 20px; background:#0f1523; border-bottom:1px solid rgba(255,255,255,.08);
          display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex-shrink:0; }
   .top .sp { flex:1; }
-  label.f { font-size:11px; color:var(--past); text-transform:uppercase; letter-spacing:.06em; display:block; margin-bottom:4px; }
+  label.f { font-size:13px; color:var(--past); display:block; margin-bottom:4px; }
   .fld { display:flex; flex-direction:column; }
   input,textarea,select { background:var(--card); border:1px solid rgba(255,255,255,.15); color:#fff;
     padding:8px 11px; border-radius:8px; font-size:14px; font-family:inherit; }
   input[type=number]{ width:88px; } select{ cursor:pointer; }
   textarea { resize:vertical; line-height:1.45; }
-  button { background:linear-gradient(135deg,var(--accent),#ff5f8f); border:0; color:#fff;
+  button { background:var(--accent); border:0; color:#fff;
            padding:10px 16px; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
   button.sec { background:rgba(255,255,255,.1); }
   button.gh { background:transparent; border:1px solid rgba(255,255,255,.2); }
-  button.on { background:linear-gradient(135deg,var(--accent2),#60a5fa); }
+  button.on { background:var(--accent2); }
   button:disabled { opacity:.4; cursor:not-allowed; }
   .status { font-size:13px; color:var(--past); }
-  .status.err { color:var(--accent); }
+  .status.err { color:var(--err); }
 
   /* ---------- Плеер (предпрослушка "Проверить") ---------- */
   .stage { flex:1; min-height:0; display:grid;
@@ -40,20 +43,18 @@
   .zone-photo img { max-width:100%; max-height:100%; object-fit:contain; border-radius:18px;
                     box-shadow:0 18px 60px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.08); }
   .photo-ph { width:84%; aspect-ratio:1; border-radius:18px;
-              background:linear-gradient(145deg,#241f4d,#16123a); border:1px dashed rgba(255,255,255,.14);
+              background:var(--card); border:1px dashed rgba(255,255,255,.14);
               display:flex; align-items:center; justify-content:center; font-size:9vh; color:rgba(255,255,255,.13); }
   .zone-info { grid-row:1; grid-column:2; display:flex; flex-direction:column; justify-content:center;
                padding:2.4vh 3.5vw 1.8vh 1.6vw; min-height:0; gap:1.6vh; position:relative; }
-  .zone-info .title { font-size:8.6vh; font-weight:800; line-height:1.03; letter-spacing:-.02em;
-                      text-shadow:0 4px 40px rgba(255,46,99,.35); overflow-wrap:break-word; }
-  .zone-info .artist { font-size:4.8vh; font-weight:600; color:var(--accent);
-                       text-transform:uppercase; letter-spacing:.06em; line-height:1.1; }
+  .zone-info .title { font-size:8.6vh; font-weight:800; line-height:1.03; letter-spacing:-.02em; overflow-wrap:break-word; }
+  .zone-info .artist { font-size:4.8vh; font-weight:600; color:var(--past); line-height:1.1; }
   .zone-info .divider { width:110px; height:5px; border-radius:3px;
-                        background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+                        background:var(--past); }
   .zone-info .badge { position:absolute; top:1.6vh; right:2vw; font-size:3.4vh; font-weight:800; color:var(--dim); }
   .zone-lyrics { grid-row:2; grid-column:1/-1; position:relative; overflow:hidden;
                  border-top:1px solid rgba(255,255,255,.07);
-                 background:linear-gradient(180deg, rgba(255,255,255,.02), transparent); }
+                 background:transparent; }
   .lyr-track { position:absolute; left:0; right:0; top:0; padding:0 4vw; text-align:center;
                transition:transform .45s cubic-bezier(.4,0,.2,1); }
   .line { font-size:6.5vh; font-weight:700; line-height:1.3; padding:.4vh 0; color:var(--dim);
@@ -61,13 +62,13 @@
   .line.n2 { opacity:.2; } .line.n1 { opacity:.44; color:var(--past); }
   .line.active { opacity:1; transform:scale(1.04); }
   .line .w { display:inline-block; margin:0 .26em; color:inherit; }
-  .line.active .w { color:var(--past); transition:color .12s, text-shadow .12s; }
-  .line.active .w.sung { color:#fff; text-shadow:0 0 24px var(--accent), 0 0 52px rgba(255,46,99,.5); }
+  .line.active .w { color:var(--past); transition:color .12s; }
+  .line.active .w.sung { color:#fff; }
 
-  .bar { padding:12px 20px; background:rgba(0,0,0,.35); border-top:1px solid rgba(255,255,255,.08);
+  .bar { padding:12px 20px; background:#0f1523; border-top:1px solid rgba(255,255,255,.08);
          display:flex; align-items:center; gap:10px; flex-shrink:0; }
   .prog { flex:1; height:6px; background:rgba(255,255,255,.12); border-radius:3px; cursor:pointer; }
-  .fill { height:100%; width:0; border-radius:3px; background:linear-gradient(90deg,var(--accent),var(--accent2)); }
+  .fill { height:100%; width:0; border-radius:3px; background:var(--past); }
   .time { font-size:13px; color:var(--past); min-width:44px; font-variant-numeric:tabular-nums; }
 
   /* ---------- Банк ---------- */
@@ -76,19 +77,19 @@
   .libitem { padding:10px 12px; border-radius:9px; cursor:pointer; display:flex; gap:10px; align-items:center;
              margin-bottom:6px; background:rgba(255,255,255,.03); }
   .libitem:hover { background:rgba(255,255,255,.08); }
-  .libitem.sel { background:rgba(255,46,99,.22); }
+  .libitem.sel { background:rgba(217,45,69,.22); }
   .libitem .ic { width:34px; height:34px; flex-shrink:0; border-radius:8px; background:var(--card);
                  display:flex; align-items:center; justify-content:center; font-size:15px; overflow:hidden; }
   .libitem .ic.ic-ok { color:#7be495; background:rgba(76,217,100,.14); }
-  .libitem .ic.ic-empty { color:#93c5fd; background:rgba(59,130,246,.12); }
+  .libitem .ic.ic-empty { color:#8fadff; background:rgba(47,91,240,.12); }
   .libitem .ic img { width:100%; height:100%; object-fit:cover; }
   .libitem .tt { font-size:14px; line-height:1.3; }
   .libitem .tt small { color:var(--past); display:block; font-size:12px; }
   .badges { display:flex; flex-wrap:wrap; gap:5px; margin-top:5px; }
   .bdg { font-size:11px; padding:2px 8px; border-radius:10px; background:rgba(255,255,255,.06); color:var(--past); white-space:nowrap; }
   .bdg.bok { background:rgba(76,217,100,.15); color:#7be495; }
-  .bdg.bbad { background:rgba(255,46,99,.15); color:#ff8fa8; }
-  .bdg.cat { cursor:pointer; background:rgba(59,130,246,.15); color:#93c5fd; }
+  .bdg.bbad { background:rgba(217,45,69,.15); color:#ff9aa6; }
+  .bdg.cat { cursor:pointer; background:rgba(47,91,240,.15); color:#8fadff; }
   .catPanel { padding:8px 12px 12px 54px; display:flex; flex-wrap:wrap; gap:6px; margin:-4px 0 6px; }
   .libedit { overflow-y:auto; padding:18px 22px; }
   .row { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:14px; align-items:flex-end; }
@@ -100,20 +101,20 @@
   .spot-search input { flex:1; }
   #spotifyResults { flex-direction:column; gap:6px; max-height:280px; overflow-y:auto; }
 
-  .sync { position:fixed; inset:0; background:rgba(8,6,20,.97); z-index:70; display:none;
+  .sync { position:fixed; inset:0; background:rgba(6,9,17,.97); z-index:70; display:none;
           flex-direction:column; padding:18px 36px; }
   .sync.on { display:flex; }
   .sync h3 { margin:0 0 5px; } .sync p { margin:0 0 12px; color:var(--past); font-size:14px; }
   .sync-list { flex:1; overflow-y:auto; }
   .sync-line { padding:8px 13px; border-radius:8px; font-size:18px; color:var(--dim);
                display:flex; justify-content:space-between; gap:20px; }
-  .sync-line.next { background:rgba(255,46,99,.2); color:#fff; }
+  .sync-line.next { background:rgba(217,45,69,.2); color:#fff; }
   .sync-line.set { color:var(--past); }
-  .sync-line .tc { font-size:14px; color:var(--accent); font-variant-numeric:tabular-nums; }
+  .sync-line .tc { font-size:14px; color:var(--past); font-variant-numeric:tabular-nums; }
   .sync-line .setbtn { font-size:12px; padding:5px 11px; border-radius:6px; flex-shrink:0;
                         border:1px solid rgba(255,255,255,.2); background:rgba(255,255,255,.08);
                         color:#fff; cursor:pointer; }
-  .sync-line.set .setbtn { background:rgba(255,46,99,.28); border-color:rgba(255,46,99,.45); }
+  .sync-line.set .setbtn { background:rgba(217,45,69,.28); border-color:rgba(217,45,69,.45); }
   .sync-line > span:first-child { cursor:pointer; }
   .sync-actions { display:flex; gap:10px; padding-top:12px; }
   .spin { width:14px; height:14px; border:2px solid rgba(255,255,255,.2); border-top-color:var(--accent);
@@ -406,7 +407,7 @@ function renderLib(){
   list=[...list];
   if(libSortMode==='date') list.sort((a,b)=>trackCreatedAt(b)-trackCreatedAt(a));
   else list.sort((a,b)=>(a.title||'').localeCompare(b.title||'','ru'));
-  if(!list.length) box.innerHTML='<div style="color:#4a4868;font-size:14px;padding:10px">Ничего не найдено. Измените фильтры или нажмите «+ Новый трек».</div>';
+  if(!list.length) box.innerHTML='<div style="color:var(--past);font-size:14px;padding:10px">Ничего не найдено. Измените фильтры или нажмите «+ Новый трек».</div>';
   list.forEach(t=>{
     const wrap=document.createElement('div');
     const d=document.createElement('div');

@@ -18,7 +18,8 @@ const {
 } = require('@aws-sdk/client-s3');
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { buildTrackListText } = require('./lib/tracklist');
-const { streamBlanksPdf, MAX_PLAYERS, FONT_REG, FONT_BOLD } = require('./lib/blanks-pdf');
+const { streamBlanksPdf, MAX_PLAYERS, FONT_FILES } = require('./lib/blanks-pdf');
+const { MENU } = require('./lib/blanks-core');
 
 const app = express();
 // Сервис стоит за обратным прокси Coolify: без этого req.ip — адрес прокси
@@ -116,6 +117,11 @@ db.exec(`
 // администратором.
 if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'owner')) {
   db.exec("ALTER TABLE saved_games ADD COLUMN owner TEXT NOT NULL DEFAULT 'admin'");
+}
+// Сколько бланков напечатано по сохранённой игре — чтобы программа следила
+// за бланками гостей и называла победителя (public/blanks-watch.js).
+if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'blanksCount')) {
+  db.exec('ALTER TABLE saved_games ADD COLUMN blanksCount INTEGER NOT NULL DEFAULT 0');
 }
 // Ведущий, которому администратор разрешил вести банк треков.
 if (!db.prepare('PRAGMA table_info(hosts)').all().some(c => c.name === 'canEditBank')) {
@@ -1019,7 +1025,34 @@ app.get('/api/saved-games/:id', requirePlayer, (req, res) => {
     const row = ownGame(req, req.params.id);
     if (!row) return res.status(404).json({ error: 'Игра не найдена' });
     const data = JSON.parse(row.data);
-    res.json({ id: row.id, name: row.name, createdAt: row.createdAt, rounds: data.rounds || [] });
+    res.json({ id: row.id, name: row.name, createdAt: row.createdAt, rounds: data.rounds || [], blanksCount: row.blanksCount });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+/* Сколько бланков напечатано по игре. При печати (printed) число только
+   растёт: напечатали 100, потом ещё раз один пробный лист — в игре всё равно
+   сто. Поправить вручную (count) можно в окне «Все бланки». */
+app.put('/api/saved-games/:id/blanks-count', requirePlayer, (req, res) => {
+  try {
+    const row = ownGame(req, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Игра не найдена' });
+    const { printed, count } = req.body || {};
+    const clamp = n => Math.max(1, Math.min(MAX_PLAYERS, parseInt(n, 10) || 1));
+    const blanksCount = count ? clamp(count) : Math.max(row.blanksCount, clamp(printed));
+    db.prepare('UPDATE saved_games SET blanksCount = ? WHERE id = ?').run(blanksCount, row.id);
+    res.json({ blanksCount });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+/* Игры, по которым печатали бланки: раскладка раундов и число бланков.
+   Этого хватает, чтобы страница игры восстановила состав каждого номера. */
+app.get('/api/blank-decks', requirePlayer, (req, res) => {
+  try {
+    const rows = db.prepare('SELECT id, name, data, blanksCount FROM saved_games WHERE owner = ? AND blanksCount > 0 ORDER BY createdAt DESC').all(req.user.owner);
+    res.json(rows.map(r => ({
+      id: r.id, name: r.name, blanksCount: r.blanksCount,
+      rounds: (JSON.parse(r.data).rounds || []).map(rr => ({ map: rr.map || {} })),
+    })));
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
@@ -1049,7 +1082,7 @@ app.get('/api/saved-games/:id/offline', requirePlayer, async (req, res) => {
     // Оформление бланков (заголовок, номинация, ссылка для QR) — чтобы без
     // интернета бланки печатались такими же, как ведущий настроил на сайте.
     const blanksDesign = (loadOwnerSettings(req.user) || {}).blanksDesign || null;
-    res.json({ id: row.id, name: row.name, savedAt: row.createdAt, rounds: data.rounds, tracks, blanksDesign });
+    res.json({ id: row.id, name: row.name, savedAt: row.createdAt, rounds: data.rounds, tracks, blanksDesign, blanksCount: row.blanksCount });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
@@ -1131,14 +1164,17 @@ app.get('/api/saved-games/:id/blanks.pdf', requirePlayer, async (req, res) => {
 
     const players = Math.max(1, Math.min(MAX_PLAYERS, parseInt(req.query.players, 10) || 1));
     const design = {
-      title: (req.query.title || '').trim() || 'МУЗЫКАЛЬНОЕ ЛОТО',
+      title: (req.query.title || '').trim(),
       nomination: (req.query.nomination || '').trim(),
       tagline: (req.query.tagline || '').trim(),
       qrUrl: (req.query.qrUrl || '').trim(),
+      // Какие стороны печатать и цены crazy-меню: price_order=500 и так далее.
+      sides: ['front', 'back'].includes(req.query.sides) ? req.query.sides : 'both',
+      prices: Object.fromEntries(MENU.map(m => [m.id, req.query['price_' + m.id]])),
     };
 
     res.setHeader('Content-Type', 'application/pdf');
-    res.setHeader('Content-Disposition', contentDisposition(`${row.name} — бланки ${players} уч`, 'pdf'));
+    res.setHeader('Content-Disposition', contentDisposition(design.sides === 'back' ? 'Оборот бланка' : `${row.name} — бланки ${players} уч`, 'pdf'));
     await streamBlanksPdf(res, row, players, design);
   } catch (e) {
     console.error('[blanks.pdf]', e);
@@ -1939,8 +1975,7 @@ const OFFLINE_ASSETS = {
   '/blanks-core.js': path.join(__dirname, 'lib', 'blanks-core.js'),
   '/vendor/pdfkit.js': path.join(path.dirname(require.resolve('pdfkit')), 'pdfkit.standalone.js'),
   '/vendor/qrcode.js': require.resolve('qrcode-generator'),
-  '/fonts/DejaVuSans.ttf': FONT_REG,
-  '/fonts/DejaVuSans-Bold.ttf': FONT_BOLD,
+  ...FONT_FILES,
 };
 Object.entries(OFFLINE_ASSETS).forEach(([url, file]) => app.get(url, (req, res) => res.sendFile(file)));
 

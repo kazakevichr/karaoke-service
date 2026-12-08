@@ -6,7 +6,8 @@
 <title>Музыкальное лото — без интернета</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<meta name="theme-color" content="#0d0b1a">
+<meta name="theme-color" content="#0a0e19">
+<link rel="stylesheet" href="/game.css">
 <style>
   /* ==========================================================================
      Игра без интернета.
@@ -15,136 +16,31 @@
      онлайн-игры (кнопка «Сохранить на этот компьютер»), а лежат они внутри
      браузера — см. offline-store.js. Саму эту страницу браузер держит в
      кэше (sw.js), поэтому она открывается по адресу сайта и без сети.
+     Оформление игры общее с онлайном, в game.css; здесь — только начальный
+     экран и список сохранённых игр.
      ========================================================================== */
-  :root { --bg:#0d0b1a; --bg2:#171332; --accent:#ff2e63; --accent2:#3b82f6;
-          --dim:#4a4868; --past:#8a87b8; --card:#1e1a3d; }
-  * { box-sizing:border-box; }
-  html,body { margin:0; height:100%; overflow:hidden;
-    background:radial-gradient(ellipse at 50% 0%, var(--bg2) 0%, var(--bg) 70%);
-    font-family:'Segoe UI',Arial,sans-serif; color:#fff; }
-  .view { display:none; height:100vh; flex-direction:column; }
-  .view.on { display:flex; }
-
-  .top { padding:12px 20px; background:rgba(0,0,0,.35); border-bottom:1px solid rgba(255,255,255,.08);
-         display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex-shrink:0; }
-  .top .sp { flex:1; }
-  label.f { font-size:11px; color:var(--past); text-transform:uppercase; letter-spacing:.06em; display:block; margin-bottom:4px; }
-  .fld { display:flex; flex-direction:column; }
-  input,textarea,select { background:var(--card); border:1px solid rgba(255,255,255,.15); color:#fff;
-    padding:8px 11px; border-radius:8px; font-size:14px; font-family:inherit; }
-  input[type=number]{ width:88px; } select{ cursor:pointer; }
-  textarea { resize:vertical; line-height:1.45; }
-  button { background:linear-gradient(135deg,var(--accent),#ff5f8f); border:0; color:#fff;
-           padding:10px 16px; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
-  button.sec { background:rgba(255,255,255,.1); }
-  button.gh { background:transparent; border:1px solid rgba(255,255,255,.2); }
-  button.on { background:linear-gradient(135deg,var(--accent2),#60a5fa); }
-  button:disabled { opacity:.4; cursor:not-allowed; }
-  .status { font-size:13px; color:var(--past); }
-  .status.err { color:var(--accent); }
-
-  /* ---------- Сетка ---------- */
-  #gridWrap { flex:1; min-height:0; display:grid; gap:1.1vh 1.1vw; padding:2.2vh 1.8vw; }
-  .num { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center;
-         border-radius:14px; background:linear-gradient(150deg, rgba(255,255,255,.07), rgba(255,255,255,.02));
-         border:1px solid rgba(255,255,255,.09); font-weight:800; cursor:pointer;
-         transition:transform .15s, background .2s, color .2s; color:#fff; min-height:0; overflow:hidden; }
-  .num:hover { transform:translateY(-3px); background:linear-gradient(150deg, rgba(255,46,99,.4), rgba(255,46,99,.12)); }
-  .num.empty { color:var(--dim); background:rgba(255,255,255,.02); border-style:dashed; cursor:default; }
-  .num.empty:hover { transform:none; background:rgba(255,255,255,.02); }
-  .num.played { color:var(--past); background:rgba(255,46,99,.08); border-color:rgba(255,46,99,.28); opacity:.82; }
-  .num.played .d span { position:relative; }
-  .num.played .d span::after { content:''; position:absolute; left:-8%; right:-8%; top:48%; height:6%;
-                               background:var(--accent); border-radius:3px; }
-  .num.played .playedInfo { display:flex; flex-direction:column; align-items:center; justify-content:center;
-                             gap:.35vh; padding:0 .5vw; width:100%; }
-  .num.played .playedInfo .pt { font-size:1.9vh; font-weight:800; line-height:1.18; text-align:center;
-                                 color:var(--past); overflow:hidden; max-height:4.6vh; }
-  .num.played .playedInfo .pa { font-size:1.3vh; font-weight:600; color:var(--dim); text-transform:uppercase;
-                                 letter-spacing:.04em; text-align:center; overflow:hidden; max-height:1.8vh; }
-  .num.played .num-badge { position:absolute; top:.6vh; right:.7vw; font-size:1.1vh; font-weight:700; color:var(--dim); }
-  .num.last { box-shadow:0 0 0 3px var(--accent), 0 0 40px rgba(255,46,99,.5); }
-
-  /* ---------- Мини-плеер (виден на сетке, пока трек не остановлен вручную) ---------- */
-  .miniplayer { display:none; padding:10px 20px; background:rgba(0,0,0,.45);
-                border-top:1px solid rgba(255,255,255,.08); align-items:center; gap:14px; flex-shrink:0; }
-  .miniplayer.on { display:flex; }
-  .miniplayer .mp-info { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
-  .miniplayer .mp-info small { color:var(--past); font-weight:400; margin-left:8px; }
-
-  /* ---------- Плеер ---------- */
-  .stage { flex:1; min-height:0; display:grid;
-           grid-template-columns:40% 60%; grid-template-rows:52% 48%; position:relative; }
-  .zone-photo { grid-row:1; grid-column:1; display:flex; align-items:center; justify-content:center;
-                padding:2.4vh 1.6vw 1.8vh 2.4vw; min-height:0; }
-  .zone-photo img { max-width:100%; max-height:100%; object-fit:contain; border-radius:18px;
-                    box-shadow:0 18px 60px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.08); }
-  .photo-ph { width:84%; aspect-ratio:1; border-radius:18px;
-              background:linear-gradient(145deg,#241f4d,#16123a); border:1px dashed rgba(255,255,255,.14);
-              display:flex; align-items:center; justify-content:center; font-size:9vh; color:rgba(255,255,255,.13); }
-  .zone-info { grid-row:1; grid-column:2; display:flex; flex-direction:column; justify-content:center;
-               padding:2.4vh 3.5vw 1.8vh 1.6vw; min-height:0; gap:1.6vh; position:relative; }
-  .zone-info .title { font-size:8.6vh; font-weight:800; line-height:1.03; letter-spacing:-.02em;
-                      text-shadow:0 4px 40px rgba(255,46,99,.35); overflow-wrap:break-word; }
-  .zone-info .artist { font-size:4.8vh; font-weight:600; color:var(--accent);
-                       text-transform:uppercase; letter-spacing:.06em; line-height:1.1; }
-  .zone-info .divider { width:110px; height:5px; border-radius:3px;
-                        background:linear-gradient(90deg,var(--accent),var(--accent2)); }
-  .zone-info .badge { position:absolute; top:1.6vh; right:2vw; font-size:3.4vh; font-weight:800; color:var(--dim); }
-  .zone-lyrics { grid-row:2; grid-column:1/-1; position:relative; overflow:hidden;
-                 border-top:1px solid rgba(255,255,255,.07);
-                 background:linear-gradient(180deg, rgba(255,255,255,.02), transparent); }
-  .lyr-track { position:absolute; left:0; right:0; top:0; padding:0 4vw; text-align:center;
-               transition:transform .45s cubic-bezier(.4,0,.2,1); }
-  .line { font-size:6.5vh; font-weight:700; line-height:1.3; padding:.4vh 0; color:var(--dim);
-          opacity:0; transition:color .3s, opacity .35s, transform .35s; }
-  .line.n2 { opacity:.2; } .line.n1 { opacity:.44; color:var(--past); }
-  .line.active { opacity:1; transform:scale(1.04); }
-  .line .w { display:inline-block; margin:0 .26em; color:inherit; }
-  .line.active .w { color:var(--past); transition:color .12s, text-shadow .12s; }
-  .line.active .w.sung { color:#fff; text-shadow:0 0 24px var(--accent), 0 0 52px rgba(255,46,99,.5); }
-
-  .bar { padding:12px 20px; background:rgba(0,0,0,.35); border-top:1px solid rgba(255,255,255,.08);
-         display:flex; align-items:center; gap:10px; flex-shrink:0; }
-  .prog { flex:1; height:6px; background:rgba(255,255,255,.12); border-radius:3px; cursor:pointer; }
-  .fill { height:100%; width:0; border-radius:3px; background:linear-gradient(90deg,var(--accent),var(--accent2)); }
-  .time { font-size:13px; color:var(--past); min-width:44px; font-variant-numeric:tabular-nums; }
-
-  /* ---------- Бланки (панель поверх) ---------- */
-  .sync { position:fixed; inset:0; background:rgba(8,6,20,.97); z-index:70; display:none;
-          flex-direction:column; padding:18px 36px; }
-  .sync.on { display:flex; }
-  .sync h3 { margin:0 0 5px; } .sync p { margin:0 0 12px; color:var(--past); font-size:14px; }
-  .sync-actions { display:flex; gap:10px; padding-top:12px; }
-  .row { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:14px; align-items:flex-end; }
-  .full { width:100%; }
 
   /* ---------- Начальный экран ---------- */
-  /* display НЕ задаём здесь — это делает .view/.view.on (см. выше). ID-селектор
-     сильнее по специфичности, чем .view, и раньше здесь стояло "display:flex"
-     без привязки к классу .on — из-за этого #vIntro оставался видимым поверх
-     сетки ПОСТОЯННО, даже после переключения на #vGrid, и кнопка "Начать игру"
-     внешне выглядела нерабочей (хотя переключение состояния внутри срабатывало). */
-  #vIntro.on { flex-direction:column; align-items:center; justify-content:center; gap:18px; text-align:center; padding:5vh 5vw; }
-  #vIntro h1 { font-size:34px; margin:0; }
-  #vIntro p { color:var(--past); font-size:16px; max-width:560px; margin:0; }
+  /* display НЕ задаём здесь — это делает .view/.view.on: у id вес больше, и
+     экран остался бы поверх игры навсегда. */
+  #vIntro.on { align-items:center; justify-content:center; gap:18px; text-align:center; padding:5vh 5vw; }
+  #vIntro h1 { margin:0; font:600 52px/1.05 var(--cond); }
+  #vIntro p { max-width:560px; margin:0; color:var(--ink2); font-size:17px; }
+  #vIntro button { min-height:52px; padding:0 28px; font-size:17px; }
 
   /* ---------- Список сохранённых игр ---------- */
   #vLib.on { overflow-y:auto; }
-  .lib { width:100%; max-width:760px; margin:0 auto; padding:5vh 16px; display:flex; flex-direction:column; gap:16px; }
-  .lib h1 { font-size:30px; margin:0; }
-  .lic { padding:14px 16px; border-radius:12px; background:rgba(255,255,255,.04);
-         border:1px solid rgba(255,255,255,.1); font-size:15px; line-height:1.5; color:#d8d6f0; }
-  .lic.err { background:rgba(255,46,99,.1); border-color:rgba(255,46,99,.35); }
-  .lic small { display:block; color:var(--past); font-size:13px; margin-top:4px; }
-  .lib-row { padding:14px 16px; border-radius:10px; background:rgba(255,255,255,.03);
-             display:flex; align-items:center; gap:12px; flex-wrap:wrap; }
-  .lib-row .tt { flex:1; min-width:200px; font-weight:600; }
-  .lib-row .tt small { display:block; color:var(--past); font-size:13px; font-weight:400; margin-top:3px; }
-  .lib-row .tt .warn { color:#ffb020; }
-  .lib-empty { color:var(--past); font-size:15px; line-height:1.5; }
-  .lib-foot { color:var(--dim); font-size:13px; }
-  a { color:#8fb6ff; }
+  .lib { width:100%; max-width:760px; margin:0 auto; padding:5vh 16px; display:flex; flex-direction:column; gap:18px; }
+  .lib h1 { margin:0; font:600 40px/1.1 var(--cond); }
+  .lic { padding:16px 18px; border:1px solid var(--line); border-radius:14px; background:var(--surf); line-height:1.5; }
+  .lic.err { border-color:var(--red); }
+  .lic small { display:block; margin-top:4px; font-size:14px; color:var(--ink3); }
+  .lib-row { display:flex; align-items:center; gap:10px; flex-wrap:wrap; padding:16px 0; border-top:1px solid var(--line); }
+  .lib-row .tt { flex:1; min-width:200px; font-weight:500; font-size:17px; }
+  .lib-row .tt small { display:block; margin-top:3px; font-size:14px; font-weight:400; color:var(--ink3); }
+  .lib-row .tt small.warn { color:var(--amber); }
+  .lib-empty { color:var(--ink2); line-height:1.5; }
+  .lib-foot { font-size:14px; color:var(--ink3); }
 </style>
 </head>
 <body>
@@ -155,7 +51,7 @@
     <h1>Игры без интернета</h1>
     <div class="lic" id="libLicense">Проверяем доступ…</div>
     <div id="libList"></div>
-    <div class="lib-foot"><a href="/">← На сайт</a> <span id="libUsage"></span></div>
+    <div class="lib-foot"><a href="/">На сайт</a> <span id="libUsage"></span></div>
   </div>
 </div>
 
@@ -163,74 +59,93 @@
 <div class="view" id="vIntro">
   <h1 id="introTitle">Музыкальное лото</h1>
   <p id="introSub"></p>
-  <button id="btnIntroStart" style="font-size:16px;padding:14px 28px">Начать игру</button>
-  <a href="/offline">← К списку игр</a>
+  <button id="btnIntroResume" hidden></button>
+  <button id="btnIntroStart">Начать игру</button>
+  <a href="/offline">К списку игр</a>
 </div>
 
 <!-- ============ ИГРА ============ -->
 <div class="view" id="vGrid">
   <div class="top">
-    <div class="fld"><label class="f">Раунды</label><div id="roundTabs" style="display:flex;gap:6px"></div></div>
-    <div class="fld"><label class="f">Ячеек (макс. <span id="maxCells"></span>)</label>
-      <input type="number" id="rSize" min="1" style="width:100px">
-    </div>
-    <button class="sec" id="btnReshuffle">Перетасовать</button>
-    <button class="sec" id="btnRandom">Случайное число</button>
-    <button class="gh" id="btnUndo">Сбросить последнюю</button>
-    <button class="gh" id="btnResetPlayed">Сбросить все</button>
-    <button class="sec" id="btnBlanks">Бланки для участников</button>
+    <div class="seg" id="roundTabs"></div>
+    <button id="btnRandom">Случайное число</button>
+    <button class="gh" id="btnUndo">Отменить песню</button>
     <div class="sp"></div>
     <span class="status" id="gStatus"></span>
-    <button class="gh" id="btnToLib">← Игры</button>
-    <button class="gh" id="btnFullG">⛶</button>
+    <button class="sec" id="btnCrazy">Crazy-меню</button>
+    <button class="sec" id="btnWatch">Все бланки</button>
+    <div class="more" id="more">
+      <button class="gh" id="btnMore" aria-haspopup="true">Ещё</button>
+      <div class="more-list">
+        <button id="btnBlanks">Бланки для участников</button>
+        <hr>
+        <button id="btnResetPlayed">Начать раунд заново</button>
+        <div class="fld" id="sizeBox"><label class="f">Песен в раунде, не больше <span id="maxCells"></span></label>
+          <div style="display:flex;gap:8px"><input type="number" id="rSize" min="1"><button class="sec" id="btnReshuffle">Перетасовать</button></div></div>
+        <hr>
+        <button id="btnFullG">Во весь экран</button>
+        <button id="btnToLib">К списку игр</button>
+      </div>
+    </div>
   </div>
-  <div id="gridWrap"></div>
-  <div class="miniplayer" id="miniPlayer">
-    <div class="mp-info" id="miniInfo"></div>
-    <button class="sec" id="miniPlayPause">⏸</button>
-    <button class="gh" id="miniExpand">Открыть плеер</button>
+  <div class="bw-strip" id="stripGrid"></div>
+  <div class="bw-row">
+    <div id="gridWrap"></div>
+    <div class="bw-side" id="watchSide"></div>
+  </div>
+  <div class="now" id="miniPlayer">
+    <span id="miniBarrel"></span>
+    <div class="tt"><b id="miniTitle"></b><small id="miniArtist"></small></div>
+    <div class="prog" id="miniProg"><div class="fill" id="miniFill"></div></div>
+    <button class="sec" id="miniPlayPause">Пауза</button>
+    <button class="sec" id="miniExpand">Слова на экран</button>
   </div>
 </div>
 
 <!-- ============ ПЛЕЕР ============ -->
 <div class="view" id="vPlay">
   <div class="stage">
-    <div class="zone-photo" id="zonePhoto"><div class="photo-ph">♪</div></div>
-    <div class="zone-info">
-      <div class="badge" id="zBadge"></div>
-      <div class="title" id="zTitle"></div>
-      <div class="divider"></div>
-      <div class="artist" id="zArtist"></div>
+    <div class="song">
+      <div class="pic" id="zPic"></div>
+      <div><div class="title" id="zTitle"></div><div class="artist" id="zArtist"></div></div>
     </div>
     <div class="zone-lyrics" id="zoneLyrics"><div class="lyr-track" id="lyrTrack"></div></div>
   </div>
+  <div class="bw-strip" id="stripPlay"></div>
   <div class="bar">
-    <button class="sec" id="btnBack">← К числам</button>
-    <button id="btnPlay">▶</button>
-    <button class="sec" id="btnHook">↻ Припев</button>
-    <button class="sec" id="btnStart">⏮ С начала</button>
-    <span class="time" id="tCur">0:00</span>
+    <button class="sec" id="btnBack">К числам</button>
+    <button class="sec" id="btnPlay">Пауза</button>
+    <button class="gh" id="btnHook">Припев</button>
+    <button class="gh" id="btnStart">С начала</button>
     <div class="prog" id="prog"><div class="fill" id="fill"></div></div>
-    <span class="time" id="tDur">0:00</span>
-    <button class="gh" id="btnFullP">⛶</button>
+    <span class="time"><span id="tCur">0:00</span> из <span id="tDur">0:00</span></span>
+    <button class="gh" id="btnFullP">Во весь экран</button>
   </div>
 </div>
 
 <!-- ============ БЛАНКИ ДЛЯ УЧАСТНИКОВ ============ -->
 <div class="sync" id="blanksView">
   <h3>Бланки для участников</h3>
-  <p>Те же бланки, что на сайте: каждый участник получает по бланку на каждый раунд, треки на бланках
-     перемешаны. На выходе — готовый PDF, страницы идут по раундам: сначала весь первый, потом второй,
-     потом третий. Для той же игры и того же числа участников листы получаются те же, что онлайн.</p>
+  <p>Те же бланки, что на сайте: каждый участник получает по листу на каждый раунд, песни на листах
+     перемешаны. На лицевой стороне игровое поле и номер бланка, по нему программа сама следит за игрой и
+     называет победителя. На обороте правила и crazy-меню.</p>
   <div class="row">
     <div class="fld"><label class="f">Участников</label>
       <input type="number" id="bnCount" min="1" max="300" value="20" style="width:110px"></div>
+    <div class="fld"><label class="f">Что печатать</label>
+      <select id="bnSides">
+        <option value="both">Бланк и оборот — печать с двух сторон</option>
+        <option value="front">Только лицевая — обороты уже напечатаны</option>
+        <option value="back">Только оборот — один лист, чтобы размножить</option>
+      </select></div>
     <div class="fld" style="flex:1"><label class="f">&nbsp;</label>
       <span class="status" id="blanksPoolInfo"></span></div>
   </div>
   <details style="margin:10px 0 4px">
-    <summary style="cursor:pointer;color:#8a87b8;font-size:13px;user-select:none">Оформление бланка (заголовок, номинация, QR)</summary>
+    <summary>Оформление бланка: цены, заголовок, номинация, QR</summary>
     <div style="padding-top:10px">
+      <p class="hint">Цены crazy-меню. Печатаются на обороте, и по ним же считает программа. «Заказать клетку» — цена первой песни, каждая следующая вдвое дороже.</p>
+      <div class="row" id="bnPrices"></div>
       <div class="row">
         <div class="fld"><label class="f">Заголовок</label><input type="text" id="bnTitle" style="width:280px"></div>
         <div class="fld"><label class="f">Подпись внизу</label><input type="text" id="bnTagline" style="width:220px"></div>
@@ -241,7 +156,6 @@
       <div class="row">
         <div class="fld full"><label class="f">Ссылка для QR-кода (необязательно — соцсеть, Telegram и т.д.)</label><input type="text" id="bnQrUrl" class="full" placeholder="https://..."></div>
       </div>
-      <p style="font-size:12px;color:#4a4868;margin:2px 0 0">Строка «N раунд: Собери комбинацию…» подставляется автоматически по номеру раунда.</p>
     </div>
   </details>
   <div class="sync-actions">
@@ -256,6 +170,9 @@
 
 <script src="/license-key.js"></script>
 <script src="/offline-store.js"></script>
+<script src="/blanks-core.js"></script>
+<script src="/blanks-watch.js"></script>
+<script src="/crazy-menu.js"></script>
 <script>
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(() => {});
 
@@ -318,7 +235,10 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
     const games = (await MBOffline.listGames()).filter(g => g.owner === p.sub);
     const wanted = new URLSearchParams(location.search).get('game');
     const g = wanted && games.find(x => x.id === wanted);
-    if (g) return openGame(g);
+    if (g) {
+      if (net.status === 'ok') await MBOffline.refreshBlanksCount(g);
+      return openGame(g);
+    }
     renderList(games);
 
     if (navigator.storage && navigator.storage.estimate) {
@@ -359,7 +279,7 @@ if ('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').cat
       const photo = t.photoKey ? await MBOffline.getMedia(t.photoKey) : null;
       tracks[t.id] = { ...t, audioFile: audio ? URL.createObjectURL(audio) : null, photoFile: photo ? URL.createObjectURL(photo) : null };
     }
-    startGame({ id: g.id, name: g.name, savedAt: g.savedAt, rounds: g.rounds, tracks, blanksDesign: g.blanksDesign });
+    startGame({ id: g.id, name: g.name, savedAt: g.savedAt, rounds: g.rounds, tracks, blanksDesign: g.blanksDesign, blanksCount: g.blanksCount });
   }
 
   init().catch(e => {
@@ -380,7 +300,7 @@ function startGame(GAME){
   }));
   const tracks = GAME.tracks || {};
   let activeRoundIdx = 0;
-  let currentTrackId = null;   // что показывать в мини-плеере на экране сетки
+  let currentTrackId = null, currentNumber = 0;   // что показывать снизу, под числами
 
   const $ = id => document.getElementById(id);
   const audio = $('audio');
@@ -397,7 +317,33 @@ function startGame(GAME){
   const totalTracks = Object.keys(tracks).length;
   $('introTitle').textContent = GAME.name || 'Музыкальное лото';
   $('introSub').textContent = `Сохранено ${new Date(GAME.savedAt||Date.now()).toLocaleDateString('ru')} · ${rounds.length} ${rounds.length===1?'раунд':'раунда(ов)'} · ${totalTracks} треков. Играется полностью без интернета.`;
-  $('btnIntroStart').onclick = () => { show('vGrid'); renderRoundTabs(); syncSizeControl(); renderGrid(); };
+  const enterGame = () => { show('vGrid'); renderRoundTabs(); syncSizeControl(); renderGrid(); };
+  $('btnIntroStart').onclick = enterGame;
+
+  /* Прерванная игра. Страницу случайно обновили посреди вечера — без этого
+     программа забыла бы, какие песни прозвучали и какие бланки не в игре, и
+     назвала бы не того победителя. Ход игры храним на этом компьютере и
+     предлагаем продолжить; через 18 часов это уже другой вечер. */
+  const progressKey = 'mb_progress:' + GAME.id;
+  function saveProgress(){
+    try { localStorage.setItem(progressKey, JSON.stringify({ at: Date.now(), activeRoundIdx,
+      rounds: rounds.map(({ size, map, played, history, blanks }) => ({ size, map, played, history, blanks })) })); } catch(e) {}
+  }
+  try {
+    const p = JSON.parse(localStorage.getItem(progressKey) || 'null');
+    const songs = p ? p.rounds.reduce((n, r) => n + r.history.length, 0) : 0;
+    if (songs && Date.now() - p.at < 18 * 3600 * 1000 && p.rounds.length === rounds.length) {
+      $('btnIntroResume').textContent = `Продолжить прерванную игру (песен прозвучало: ${songs})`;
+      $('btnIntroResume').hidden = false;
+      $('btnIntroStart').textContent = 'Начать заново';
+      $('btnIntroStart').className = 'gh';
+      $('btnIntroResume').onclick = () => {
+        rounds.forEach((r, i) => Object.assign(r, p.rounds[i]));
+        activeRoundIdx = p.activeRoundIdx;
+        enterGame();
+      };
+    }
+  } catch(e) {}
   $('btnToLib').onclick = () => { location.href = '/offline'; };
   show('vIntro');
 
@@ -408,9 +354,9 @@ function startGame(GAME){
     rounds.forEach((r,i)=>{
       const cnt=Object.values(r.map||{}).filter(Boolean).length;
       const b=document.createElement('button'); b.type='button';
-      b.className='sec'+(i===activeRoundIdx?' on':'');
-      b.style.cssText='display:flex;flex-direction:column;align-items:center;line-height:1.3;padding:8px 14px';
-      b.innerHTML=`<span>Раунд ${i+1}</span><span style="font-size:11px;opacity:.75">${r.category?r.category+' · '+cnt:cnt}</span>`;
+      b.className=i===activeRoundIdx?'on':'';
+      b.textContent=`Раунд ${i+1}`;
+      b.title=`${r.category?r.category+', ':''}песен: ${cnt}`;
       b.onclick=()=>{ activeRoundIdx=i; renderRoundTabs(); syncSizeControl(); renderGrid(); };
       box.appendChild(b);
     });
@@ -426,28 +372,30 @@ function startGame(GAME){
     const r=activeRound();
     const size=+r.size||1;
     const cols = size<=20?5 : size<=30?6 : size<=40?8 : 10;
-    const wrap=$('gridWrap');
-    wrap.style.gridTemplateColumns=`repeat(${cols},1fr)`;
-    wrap.style.gridTemplateRows=`repeat(${Math.ceil(size/cols)},1fr)`;
+    const wrap=$('gridWrap'), rows=Math.ceil(size/cols);
+    wrap.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
+    wrap.style.gridTemplateRows=`repeat(${rows},minmax(0,1fr))`;
+    wrap.style.setProperty('--k', Math.min(10/cols, 6/rows).toFixed(2));   // чисел меньше — текст крупнее
     wrap.innerHTML='';
-    const map=r.map||{}, played=r.played||{};
+    const map=r.map||{}, played=r.played||{}, queue=crazy.queue();
+    const last=(r.history||[]).filter(n=>played[n]).pop();
     for(let i=1;i<=size;i++){
       const tid=map[i], t=tid?trackById(tid):null;
       const d=document.createElement('div');
-      const isPlayed=!!played[i];
-      d.className='num'+(t?'':' empty')+(isPlayed?' played':'');
-      const fs = size<=20?'6.4vh' : size<=30?'5.4vh' : size<=40?'4.6vh':'3.9vh';
-      if(isPlayed && t){
-        d.innerHTML=`<span class="num-badge">№${i}</span>`+
-                    `<div class="playedInfo"><div class="pt">${escapeHtml(t.title||'без названия')}</div><div class="pa">${escapeHtml(t.artist||'')}</div></div>`;
-      } else {
-        d.innerHTML=`<div class="d" style="font-size:${fs}"><span>${i}</span></div>`;
-      }
+      const isPlayed=!!played[i] && !!t, turn=queue.indexOf(i);
+      d.className='num'+(t?'':' empty')+(isPlayed?' played':'')+(isPlayed && i==last?' last':'')+(turn===0?' pick':turn>0?' queued':'');
+      d.innerHTML = isPlayed
+        ? `<div class="pt">${escapeHtml(t.title||'без названия')}</div><div class="pa">${escapeHtml(t.artist||'')}</div>`
+        : i+(turn>=0?`<span class="q">${turn?`заказ, ${turn+1}-й`:'заказ'}</span>`:'');
       d.onclick=()=>{ if(t) openTrack(t,i); };
       wrap.appendChild(d);
     }
+    // Есть заказ из crazy-меню — следующей звучит он, а не случайное число.
+    $('btnRandom').textContent = queue.length ? `Включить заказ: ${queue[0]}` : 'Случайное число';
     const cnt=Object.values(map).filter(Boolean).length;
-    say('gStatus', `Раунд ${activeRoundIdx+1}${r.category?' · '+r.category:''}: ${cnt} из ${size} расставлено`);
+    say('gStatus', cnt<size ? `Расставлено песен: ${cnt} из ${size}` : '');
+    watch.update();
+    saveProgress();
   }
   // "Перетасовать" — офлайн-аналог «Разыграть раунд»: можно только уменьшить
   // или заново перемешать число ячеек в пределах того, что реально скачано
@@ -461,29 +409,41 @@ function startGame(GAME){
     const ids = shuffleArr(Object.values(r.origMap).filter(Boolean)).slice(0, n);
     const map={}; ids.forEach((tid,idx)=>{ map[idx+1]=tid; });
     r.size=n; r.map=map; r.played={}; r.history=[];
+    watch.afterReset();
     syncSizeControl(); renderGrid();
     say('gStatus', `Раунд ${activeRoundIdx+1}: ${n} треков перетасовано заново`);
   };
-  $('btnResetPlayed').onclick = () => { const r=activeRound(); r.played={}; r.history=[]; renderGrid(); };
+  $('btnResetPlayed').onclick = () => {
+    const r=activeRound(), n=r.history.length;
+    if(n && !confirm(`Раунд ${activeRoundIdx+1} начнётся заново: прозвучало песен ${n}, отметки сотрутся. Продолжить?`)) return;
+    r.played={}; r.history=[]; watch.afterReset(); renderGrid();
+  };
   $('btnUndo').onclick = () => {
     const r=activeRound(); const h=r.history||[];
     if(!h.length) return say('gStatus','Нечего отменять', true);
     const n=h.pop();
     if(r.played) delete r.played[n];
-    renderGrid(); say('gStatus',`Отметка с числа ${n} снята`);
+    renderGrid(); say('gStatus',`Песня под числом ${n} отменена`);
   };
   $('btnRandom').onclick = () => {
     const r=activeRound(); const map=r.map||{}, played=r.played||{};
+    const order=crazy.queue()[0];
+    if(order) return openTrack(trackById(map[order]), order);
     const avail=Object.keys(map).filter(n=>map[n]&&!played[n]);
     if(!avail.length) return say('gStatus','Все треки раунда уже сыграны', true);
     const n=avail[Math.floor(Math.random()*avail.length)];
-    [...$('gridWrap').children].forEach(c=>c.classList.remove('last'));
+    [...$('gridWrap').children].forEach(c=>c.classList.remove('pick'));
     const el=$('gridWrap').children[n-1];
-    if(el){ el.classList.add('last'); el.scrollIntoView({block:'center'}); }
+    if(el){ el.classList.add('pick'); el.scrollIntoView({block:'center'}); }
     say('gStatus',`Выпало число ${n}`);
   };
   function toggleFull(){ if(!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); }
   $('btnFullG').onclick=toggleFull; $('btnFullP').onclick=toggleFull;
+  // «Ещё»: открыть по кнопке, закрыть нажатием куда угодно, кроме поля внутри.
+  document.addEventListener('click', e=>{
+    if(e.target.closest('#sizeBox') && !e.target.closest('button')) return;
+    $('more').classList.toggle('on', !!e.target.closest('#btnMore') && !$('more').classList.contains('on'));
+  });
 
   /* ========== ПЛЕЕР ========== */
   let lines=[], lastActive=-1;
@@ -492,30 +452,34 @@ function startGame(GAME){
     lines=t.lines||[]; lastActive=-1;
     currentTrackId = t.id || null;
     $('zTitle').textContent=t.title||''; $('zArtist').textContent=t.artist||'';
-    $('zBadge').textContent = number?'№'+number:'';
-    $('zonePhoto').innerHTML = t.photoFile ? `<img src="${t.photoFile}">` : '<div class="photo-ph">♪</div>';
+    const len=(t.title||'').length;
+    $('zTitle').className='title'+(len>34?' s':len>16?' m':'');
+    $('zPic').innerHTML=(t.photoFile?`<img src="${t.photoFile}" alt="">`:'')+(number?barrel(number):'');
+    currentNumber=number||0;
     audio.src = t.audioFile || '';
     renderLines();
     const hook=+t.hook||0; window.__hook=hook;
     audio.addEventListener('loadedmetadata', function once(){
       audio.removeEventListener('loadedmetadata', once);
-      audio.currentTime=hook; audio.play().catch(()=>{}); $('btnPlay').textContent='⏸';
+      audio.currentTime=hook; audio.play().catch(()=>{});
     });
     if(number){
       const r=activeRound();
       r.played=r.played||{}; r.history=r.history||[];
       if(!r.played[number]){ r.played[number]=true; r.history.push(number); }
+      watch.update();
+      saveProgress();
     }
   }
   /* Уход к числам НЕ останавливает трек: ведущий объявляет номер, пока песня
      играет, и глушить её на полуслове незачем. Раньше здесь стоял
      audio.pause(), из-за чего оффлайн-версия вела себя не так, как онлайн:
      там мини-плеер появился позже и в шаблон его не перенесли. */
-  $('btnBack').onclick=()=>{ show('vGrid'); renderGrid(); updateMiniPlayer(); };
-  $('btnHook').onclick=()=>{ audio.currentTime=window.__hook||0; audio.play().catch(()=>{}); $('btnPlay').textContent='⏸'; };
-  $('btnStart').onclick=()=>{ audio.currentTime=0; audio.play().catch(()=>{}); $('btnPlay').textContent='⏸'; };
-  $('btnPlay').onclick=()=>{ if(audio.paused){audio.play().catch(()=>{});$('btnPlay').textContent='⏸';} else {audio.pause();$('btnPlay').textContent='▶';} };
-  $('prog').onclick=e=>{ const r=$('prog').getBoundingClientRect(); audio.currentTime=((e.clientX-r.left)/r.width)*audio.duration; };
+  $('btnBack').onclick=()=>{ show('vGrid'); renderGrid(); updateMiniPlayer(); watch.celebrate(); };
+  $('btnHook').onclick=()=>{ audio.currentTime=window.__hook||0; audio.play().catch(()=>{}); };
+  $('btnStart').onclick=()=>{ audio.currentTime=0; audio.play().catch(()=>{}); };
+  $('btnPlay').onclick=()=>{ if(audio.paused) audio.play().catch(()=>{}); else audio.pause(); };
+  ['prog','miniProg'].forEach(id=>$(id).onclick=e=>{ const r=$(id).getBoundingClientRect(); if(audio.duration) audio.currentTime=((e.clientX-r.left)/r.width)*audio.duration; });
   document.addEventListener('keydown', e=>{
     if (!$('vPlay').classList.contains('on')) return;
     if(e.code==='Escape') $('btnBack').click();
@@ -532,21 +496,19 @@ function startGame(GAME){
     const on = !!(currentTrackId && audio.src);
     $('miniPlayer').classList.toggle('on', on);
     if(!on) return;
-    $('miniInfo').textContent = $('zTitle').textContent;
-    $('miniPlayPause').textContent = audio.paused ? '▶ Продолжить' : '⏸ Пауза';
+    $('miniBarrel').innerHTML = currentNumber ? barrel(currentNumber) : '';
+    $('miniTitle').textContent = $('zTitle').textContent;
+    $('miniArtist').textContent = $('zArtist').textContent;
+    $('miniPlayPause').textContent = $('btnPlay').textContent = audio.paused ? 'Продолжить' : 'Пауза';
   }
   $('miniPlayPause').onclick=()=>{ if(audio.paused) audio.play().catch(()=>{}); else audio.pause(); };
-  $('miniExpand').onclick=()=>{ show('vPlay'); };
+  $('miniExpand').onclick=()=>{ show('vPlay'); positionTrack(lastActive<0?0:lastActive); };
 
-  /* Подпись на кнопке плеера ведём от самих событий звука, а не выставляем
-     руками в каждом обработчике. Иначе пауза из мини-плеера оставляла бы в
-     большом плеере «⏸», хотя звук уже стоит. */
-  function syncPlayButtons(){
-    $('btnPlay').textContent = audio.paused ? '▶' : '⏸';
-    updateMiniPlayer();
-  }
-  audio.addEventListener('play', syncPlayButtons);
-  audio.addEventListener('pause', syncPlayButtons);
+  /* Подпись на кнопках ведём от самих событий звука, а не выставляем руками в
+     каждом обработчике. Иначе пауза снизу, под числами, оставляла бы в большом
+     плеере «Пауза», хотя звук уже стоит. */
+  audio.addEventListener('play', updateMiniPlayer);
+  audio.addEventListener('pause', updateMiniPlayer);
 
   /* ========== КАРАОКЕ ========== */
   function renderLines(){
@@ -554,7 +516,7 @@ function startGame(GAME){
     lines.forEach((ln,i)=>{
       const d=document.createElement('div'); d.className='line'; d.dataset.i=i;
       (ln.words||[]).forEach(w=>{ const s=document.createElement('span'); s.className='w'; s.textContent=w.w; d.appendChild(s); });
-      d.onclick=()=>{ audio.currentTime=ln.start||0; audio.play().catch(()=>{}); $('btnPlay').textContent='⏸'; };
+      d.onclick=()=>{ audio.currentTime=ln.start||0; audio.play().catch(()=>{}); };
       t.appendChild(d);
     });
     positionTrack(0);
@@ -582,26 +544,31 @@ function startGame(GAME){
         for(let k=0;k<ws.length;k++) ws[k].classList.toggle('sung', lines[i].words[k].start<=t); }
     }
     if(act!==lastActive){ positionTrack(act); lastActive=act; }
-    $('fill').style.width=((t/audio.duration)*100||0)+'%'; $('tCur').textContent=fmt(t);
   }
-  audio.addEventListener('timeupdate', ()=>{ if($('vPlay').classList.contains('on')) tick(); });
+  audio.addEventListener('timeupdate', ()=>{
+    if($('vPlay').classList.contains('on')) tick();
+    $('fill').style.width=$('miniFill').style.width=((audio.currentTime/audio.duration)*100||0)+'%';
+    $('tCur').textContent=fmt(audio.currentTime);
+  });
   audio.addEventListener('loadedmetadata', ()=>$('tDur').textContent=fmt(audio.duration));
-  audio.addEventListener('ended', ()=>$('btnPlay').textContent='▶');
+  audio.addEventListener('ended', updateMiniPlayer);
   window.addEventListener('resize', ()=>positionTrack(lastActive<0?0:lastActive));
 
   /* ========== БЛАНКИ ДЛЯ УЧАСТНИКОВ ==========
      Тот же PDF, что на сайте: вёрстку рисует общий с сервером
      /blanks-core.js браузерной сборкой pdfkit, QR строится здесь же, без
-     интернета. Раскладка берётся текущая: без «Перетасовать» бланки
-     совпадают с онлайновыми лист в лист, а после перетасовки собираются по
-     новой раскладке — так напечатанное совпадёт с тем, что прозвучит.
+     интернета. Раскладка берётся текущая. Состав бланков зависит от набора
+     песен, а не от их чисел, поэтому листы совпадают с онлайновыми. Другими
+     они станут, только если «Перетасовать» убрало часть песен — тогда
+     напечатанное всё равно совпадёт с тем, что прозвучит.
      Оформление по умолчанию — то, что ведущий настроил на сайте; правки
      здесь запоминаются для этой игры. */
   const designKey = 'mb_blanks_design:' + GAME.id;
   function blanksDesign(){
     let local = null;
     try { local = JSON.parse(localStorage.getItem(designKey) || 'null'); } catch(e) {}
-    return Object.assign({ title:'МУЗЫКАЛЬНОЕ ЛОТО', tagline:'Давайте общаться!', nomination:'', qrUrl:'' }, GAME.blanksDesign || {}, local || {});
+    const d = Object.assign({ tagline:'Давайте общаться!', nomination:'', qrUrl:'', sides:'both' }, GAME.blanksDesign || {}, local || {});
+    return Object.assign(d, { title: MBBlanks.cleanTitle(d.title), prices: MBBlanks.menuPrices(d.prices) });
   }
   const scriptLoads = {};
   function loadScript(src){
@@ -615,15 +582,15 @@ function startGame(GAME){
     return scriptLoads[src];
   }
   async function buildBlanksPdf(players, design){
-    await Promise.all(['/vendor/pdfkit.js', '/vendor/qrcode.js', '/blanks-core.js'].map(loadScript));
-    const fonts = await Promise.all(['/fonts/DejaVuSans.ttf', '/fonts/DejaVuSans-Bold.ttf'].map(async u => {
-      const r = await fetch(u);
+    await Promise.all(['/vendor/pdfkit.js', '/vendor/qrcode.js'].map(loadScript));
+    const names = Object.keys(MBBlanks.FONTS);
+    const fonts = await Promise.all(names.map(async n => {
+      const r = await fetch(MBBlanks.FONTS[n]);
       if(!r.ok) throw new Error('не загрузился шрифт');
       return r.arrayBuffer();
     }));
     const doc = new PDFDocument(MBBlanks.DOC_OPTIONS);
-    doc.registerFont('regular', fonts[0]);
-    doc.registerFont('bold', fonts[1]);
+    names.forEach((n, i) => doc.registerFont(n, fonts[i]));
     const chunks = [];
     const done = new Promise((resolve, reject) => {
       doc.on('data', c => chunks.push(c));
@@ -635,14 +602,86 @@ function startGame(GAME){
     return new Blob(chunks, { type: 'application/pdf' });
   }
 
+  /* ========== КТО ВЫИГРЫВАЕТ ==========
+     Экран и правила — в blanks-watch.js, те же, что онлайн. Бланки считаются
+     по сохранённой игре. Если их печатали здесь, уже после «Перетасовать» с
+     меньшим числом песен, — по тому, что напечатали: набор песен и число
+     листов запоминаем на этом компьютере. */
+  const deckKey = 'mb_blanks_deck:' + GAME.id;
+  let deck = { rounds: GAME.rounds.map(r => ({ map: r.map || {} })), count: GAME.blanksCount || 0 };
+  // При еле живом интернете браузер мог взять новую страницу и старый расчёт
+  // бланков из кэша. Тогда играем без слежения, но вечер не срываем.
+  const canWatch = !!(window.MBBlanks && MBBlanks.MENU && typeof MBCrazy !== 'undefined' && typeof MBWatch !== 'undefined' && MBWatch.barrel);
+  const barrel = canWatch ? MBWatch.barrel : () => '';
+  const poolsOf = rs => rs.map(r => MBBlanks.roundPool(r).join()).join('|');
+  try {
+    const local = canWatch && JSON.parse(localStorage.getItem(deckKey) || 'null');
+    // Набор песен тот же, что на сайте, — листы одни и те же, берём большее число.
+    if (local) deck = poolsOf(local.rounds) === poolsOf(deck.rounds) ? { ...local, count: Math.max(local.count, deck.count) } : local;
+  } catch(e) {}
+  const saveDeck = () => { try { localStorage.setItem(deckKey, JSON.stringify(deck)); } catch(e) {} watch.update(); };
+  function rememberDeck(players){
+    if(!canWatch) return;
+    const printed = rounds.map(r => ({ map: { ...r.map } }));
+    const same = poolsOf(printed) === poolsOf(deck.rounds);
+    deck = { rounds: printed, count: same ? Math.max(deck.count, players) : players };
+    saveDeck();
+  }
+  const watch = !canWatch ? {
+    update(){}, afterReset(){}, celebrate(){},
+    openBoard(){ alert('Эта часть программы ещё не загрузилась. Откройте страницу один раз при хорошем интернете.'); },
+  } : MBWatch.create({
+    round: activeRound,
+    roundNo: () => activeRoundIdx + 1,
+    prevOut: () => MBWatch.outAfter(rounds[activeRoundIdx - 1]),
+    deck: () => {
+      if(!deck.count) return null;
+      const here = new Set(Object.values(activeRound().map || {}).filter(Boolean));
+      return {
+        gameId: GAME.id, gameName: GAME.name, count: deck.count,
+        lost: MBBlanks.roundPool(deck.rounds[activeRoundIdx]).filter(id => !here.has(id)).length,
+        cards: MBBlanks.buildCards(GAME.id, deck.rounds[activeRoundIdx], activeRoundIdx, deck.count),
+      };
+    },
+    setCount: async n => { deck = { ...deck, count: n }; saveDeck(); },
+    track: trackById,
+    save: saveProgress,
+    emptyNote: 'Сколько бланков напечатали по этой игре? <input type="number" data-count min="1" max="300" placeholder="например 100"> Впишите число и нажмите Enter — программа начнёт за ними следить. Если бланков ещё нет, скачайте их кнопкой «Бланки для участников».',
+    strips: [$('stripGrid'), $('stripPlay')],
+    side: $('watchSide'),
+    onUpdate: () => crazy.render(),
+  });
+  $('btnWatch').onclick = () => watch.openBoard();
+
+  /* ========== CRAZY-МЕНЮ ==========
+     То же, что онлайн (crazy-menu.js). Продажи за вечер храним на этом
+     компьютере отдельно от хода игры: «Начать заново» их не сбрасывает. */
+  const salesKey = 'mb_sales:' + GAME.id;
+  const crazy = !canWatch ? { open: () => watch.openBoard(), render(){}, queue: () => [] } : MBCrazy.create({
+    watch,
+    round: activeRound,
+    rounds: () => rounds,
+    roundNo: () => activeRoundIdx + 1,
+    track: trackById,
+    prices: () => blanksDesign().prices,
+    ledger: () => { try { return JSON.parse(localStorage.getItem(salesKey) || '[]'); } catch(e) { return []; } },
+    setLedger: list => { try { localStorage.setItem(salesKey, JSON.stringify(list)); } catch(e) {} },
+    save: saveProgress,
+    toGrid: text => { show('vGrid'); renderGrid(); if(text) say('gStatus', text); watch.celebrate(); },
+  });
+  $('btnCrazy').onclick = () => crazy.open();
+
   function updateBlanksInfo(){
     const players = Math.max(1, Math.min(300, +$('bnCount').value || 1));
     const sizes = rounds.map((r, i) => ({ i, n: new Set(Object.values(r.map||{}).filter(Boolean)).size })).filter(x => x.n);
-    let msg = `${sizes.length} раунд(ов) · получится ${sizes.length * players} лист(ов): по ${sizes.length} на каждого участника`;
+    const sides = $('bnSides').value;
+    if(sides==='back') return say('blanksPoolInfo', 'Один лист с правилами и crazy-меню. Оборот у всех бланков одинаковый, его можно размножить заранее.');
+    let msg = `Получится листов: ${sizes.length * players}, по ${sizes.length} на каждого участника. `
+      + (sides==='both' ? 'В печати выберите «с двух сторон».' : 'Заложите в принтер листы с готовым оборотом.');
     // Клеток на бланке всегда 25. Если в раунде треков меньше — часть клеток
     // будет пустой, и узнать об этом лучше до печати пачки.
     const small = sizes.filter(x => x.n < 25);
-    if(small.length) msg += '<br><span style="color:#ffb020">Внимание: ' + small.map(x =>
+    if(small.length) msg += '<br><span class="warn">Внимание: ' + small.map(x =>
       `в раунде ${x.i + 1} всего ${x.n} трек(ов) — ${25 - x.n} клеток на бланке останутся пустыми`).join('; ') + '.</span>';
     say('blanksPoolInfo', msg);
   }
@@ -652,6 +691,8 @@ function startGame(GAME){
     $('bnTagline').value = d.tagline;
     $('bnNomination').value = d.nomination;
     $('bnQrUrl').value = d.qrUrl;
+    $('bnSides').value = d.sides;
+    $('bnPrices').innerHTML = MBCrazy.pricesHtml(d.prices);
     say('blanksStatus', '');
     updateBlanksInfo();
     $('blanksView').classList.add('on');
@@ -659,25 +700,29 @@ function startGame(GAME){
   $('btnBlanks').onclick = openBlanksModal;
   $('btnBlanksClose').onclick = () => $('blanksView').classList.remove('on');
   $('bnCount').oninput = updateBlanksInfo;
+  $('bnSides').onchange = updateBlanksInfo;
   $('btnBlanksPdf').onclick = async () => {
     const players = Math.max(1, Math.min(300, +$('bnCount').value || 1));
     $('bnCount').value = players;
     const design = {
-      title: $('bnTitle').value.trim() || 'МУЗЫКАЛЬНОЕ ЛОТО',
+      title: $('bnTitle').value.trim() || MBBlanks.TITLE,
       tagline: $('bnTagline').value.trim(),
       nomination: $('bnNomination').value.trim(),
       qrUrl: $('bnQrUrl').value.trim(),
+      sides: $('bnSides').value,
+      prices: MBCrazy.readPrices($('bnPrices')),
     };
     try { localStorage.setItem(designKey, JSON.stringify(design)); } catch(e) {}
     $('btnBlanksPdf').disabled = true;
-    say('blanksStatus', `Собираем PDF на ${players} участник(ов)…`);
+    say('blanksStatus', 'Собираем PDF…');
     try{
       const blob = await buildBlanksPdf(players, design);
       const a = document.createElement('a');
       a.href = URL.createObjectURL(blob);
-      a.download = `${(GAME.name || 'Игра').replace(/[\\/:*?"<>|]/g, '').trim() || 'Игра'} — бланки ${players} уч.pdf`;
+      a.download = design.sides==='back' ? 'Оборот бланка.pdf' : `${(GAME.name || 'Игра').replace(/[\\/:*?"<>|]/g, '').trim() || 'Игра'} — бланки ${players} уч.pdf`;
       document.body.appendChild(a); a.click(); a.remove();
       setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+      if(design.sides!=='back') rememberDeck(players);   // оборот — это не бланки
       say('blanksStatus', 'PDF сохранён в загрузки');
     }catch(e){
       console.error(e);

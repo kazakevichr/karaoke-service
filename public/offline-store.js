@@ -126,8 +126,11 @@ const MBOffline = (() => {
   }
 
   /* ---------- Игры ---------- */
-  // То, чем страница /offline собирает PDF бланков (см. lib/blanks-core.js).
-  const BLANKS_ASSETS = ['/blanks-core.js', '/vendor/pdfkit.js', '/vendor/qrcode.js', '/fonts/DejaVuSans.ttf', '/fonts/DejaVuSans-Bold.ttf'];
+  // Оформление игры и то, чем страница /offline собирает PDF бланков.
+  const BLANKS_ASSETS = ['/blanks-core.js', '/blanks-watch.js', '/crazy-menu.js', '/game.css', '/vendor/pdfkit.js', '/vendor/qrcode.js',
+    '/fonts/SofiaSans-400.ttf', '/fonts/SofiaSans-500.ttf', '/fonts/SofiaSans-600.ttf',
+    '/fonts/SofiaSansCondensed-400.ttf', '/fonts/SofiaSansCondensed-500.ttf', '/fonts/SofiaSansCondensed-600.ttf', '/fonts/SofiaSansCondensed-700.ttf',
+    '/fonts/DejaVuSans.ttf', '/fonts/DejaVuSans-Bold.ttf'];
   // Всё для бланков без интернета — заранее, пока сеть есть: сервис-воркер
   // кладёт эти файлы в кэш по дороге.
   const prefetchBlanksAssets = () => Promise.all(BLANKS_ASSETS.map(u => fetch(u).catch(() => {})));
@@ -208,7 +211,7 @@ const MBOffline = (() => {
     });
     await put('games', {
       id: g.id, name: g.name, savedAt: g.savedAt, rounds: g.rounds, tracks,
-      blanksDesign: g.blanksDesign || null,
+      blanksDesign: g.blanksDesign || null, blanksCount: g.blanksCount || 0,
       owner: payload.sub, storedAt: Date.now(), failed: progress.failed,
     });
     await prefetchBlanksAssets();
@@ -219,6 +222,16 @@ const MBOffline = (() => {
     return (await getAll('games')).sort((a, b) => (b.storedAt || 0) - (a.storedAt || 0));
   }
   const getGame = id => get('games', id);
+  /* Бланки часто печатают уже после того, как игру сохранили на компьютер.
+     Пока связь есть, узнаём, сколько их напечатано на сайте. */
+  async function refreshBlanksCount(g) {
+    try {
+      const r = await fetch('/api/saved-games/' + encodeURIComponent(g.id), { cache: 'no-store', signal: AbortSignal.timeout(4000) });
+      if (!r.ok) return;
+      const n = (await r.json()).blanksCount || 0;
+      if (n && n !== g.blanksCount) { g.blanksCount = n; await put('games', g); }
+    } catch (e) { /* нет связи — играем с тем, что сохранено */ }
+  }
   const getMedia = key => get('media', key);
 
   // Удалить игру и те файлы, которые больше ни одной игре не нужны.
@@ -239,6 +252,6 @@ const MBOffline = (() => {
 
   return {
     deviceId, refreshLicense, checkLicense, touchClock,
-    saveGame, listGames, getGame, getMedia, deleteGame, wipe, prefetchBlanksAssets,
+    saveGame, listGames, getGame, refreshBlanksCount, getMedia, deleteGame, wipe, prefetchBlanksAssets,
   };
 })();

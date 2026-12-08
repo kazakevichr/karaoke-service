@@ -2,15 +2,16 @@
    нужно, чтобы она открывалась по адресу сайта и без интернета. Остальной
    сайт не трогает: онлайн-страницы и API ходят в сеть как обычно, а аудио
    для игры без интернета лежит не здесь, а в IndexedDB (offline-store.js). */
-const CACHE = 'muzbingo-offline-v2';
+const CACHE = 'muzbingo-offline-v4';
 // Страница и её код: сначала сеть, чтобы обновления доезжали сами.
-const FRESH = ['/offline', '/offline-store.js', '/license-key.js', '/blanks-core.js', '/manifest.webmanifest', '/icon.svg'];
-// Для бланков без интернета: pdfkit и шрифты — несколько мегабайт, и они не
+const FRESH = ['/offline', '/offline-store.js', '/license-key.js', '/blanks-core.js', '/blanks-watch.js', '/crazy-menu.js', '/game.css', '/manifest.webmanifest', '/icon.svg'];
+// Шрифты экрана и бланков, pdfkit — несколько мегабайт, и они не
 // меняются. Берём из кэша, а в кэш кладём при первом обращении: если
 // сложить их в установку, один оборвавшийся файл сорвал бы установку
 // целиком, и без интернета не открылась бы даже сама страница. Обновился
 // pdfkit — поменяйте CACHE, иначе у ведущих останется старая сборка.
-const STATIC = ['/vendor/pdfkit.js', '/vendor/qrcode.js', '/fonts/DejaVuSans.ttf', '/fonts/DejaVuSans-Bold.ttf'];
+const STATIC = ['/vendor/pdfkit.js', '/vendor/qrcode.js'];
+const isStatic = path => STATIC.includes(path) || path.startsWith('/fonts/');
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(CACHE).then(c => c.addAll(FRESH)).then(() => self.skipWaiting()));
@@ -26,7 +27,7 @@ self.addEventListener('fetch', e => {
   const url = new URL(e.request.url);
   if (e.request.method !== 'GET' || url.origin !== self.location.origin) return;
   if (FRESH.includes(url.pathname)) e.respondWith(networkFirst(e.request, url.pathname));
-  else if (STATIC.includes(url.pathname)) e.respondWith(cacheFirst(e.request, url.pathname));
+  else if (isStatic(url.pathname)) e.respondWith(cacheFirst(e.request, url.pathname));
 });
 
 /* Сначала сеть — так обновления страницы доезжают сами, — но не дольше

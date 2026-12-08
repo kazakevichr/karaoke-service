@@ -6,177 +6,79 @@
 <title>Музыкальное лото — игра</title>
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
-<style>
-  :root { --bg:#0d0b1a; --bg2:#171332; --accent:#ff2e63; --accent2:#3b82f6;
-          --dim:#4a4868; --past:#8a87b8; --card:#1e1a3d; }
-  * { box-sizing:border-box; }
-  html,body { margin:0; height:100%; overflow:hidden;
-    background:radial-gradient(ellipse at 50% 0%, var(--bg2) 0%, var(--bg) 70%);
-    font-family:'Segoe UI',Arial,sans-serif; color:#fff; }
-  .view { display:none; height:100vh; flex-direction:column; }
-  .view.on { display:flex; }
-
-  .top { padding:12px 20px; background:rgba(0,0,0,.35); border-bottom:1px solid rgba(255,255,255,.08);
-         display:flex; gap:10px; align-items:center; flex-wrap:wrap; flex-shrink:0; }
-  .top .sp { flex:1; }
-  label.f { font-size:11px; color:var(--past); text-transform:uppercase; letter-spacing:.06em; display:block; margin-bottom:4px; }
-  .fld { display:flex; flex-direction:column; }
-  input,textarea,select { background:var(--card); border:1px solid rgba(255,255,255,.15); color:#fff;
-    padding:8px 11px; border-radius:8px; font-size:14px; font-family:inherit; }
-  input[type=number]{ width:88px; } select{ cursor:pointer; }
-  textarea { resize:vertical; line-height:1.45; }
-  button { background:linear-gradient(135deg,var(--accent),#ff5f8f); border:0; color:#fff;
-           padding:10px 16px; border-radius:8px; font-size:14px; font-weight:600; cursor:pointer; }
-  button.sec { background:rgba(255,255,255,.1); }
-  button.gh { background:transparent; border:1px solid rgba(255,255,255,.2); }
-  button.on { background:linear-gradient(135deg,var(--accent2),#60a5fa); }
-  button:disabled { opacity:.4; cursor:not-allowed; }
-  .status { font-size:13px; color:var(--past); }
-  .status.err { color:var(--accent); }
-
-  /* ---------- Сетка ---------- */
-  #gridWrap { flex:1; min-height:0; display:grid; gap:1.1vh 1.1vw; padding:2.2vh 1.8vw; }
-  .num { position:relative; display:flex; flex-direction:column; align-items:center; justify-content:center;
-         border-radius:14px; background:linear-gradient(150deg, rgba(255,255,255,.07), rgba(255,255,255,.02));
-         border:1px solid rgba(255,255,255,.09); font-weight:800; cursor:pointer;
-         transition:transform .15s, background .2s, color .2s; color:#fff; min-height:0; overflow:hidden; }
-  .num:hover { transform:translateY(-3px); background:linear-gradient(150deg, rgba(255,46,99,.4), rgba(255,46,99,.12)); }
-  .num.empty { color:var(--dim); background:rgba(255,255,255,.02); border-style:dashed; cursor:default; }
-  .num.empty:hover { transform:none; background:rgba(255,255,255,.02); }
-  .num.played { color:var(--past); background:rgba(255,46,99,.08); border-color:rgba(255,46,99,.28); opacity:.82; }
-  .num.played .d span { position:relative; }
-  .num.played .d span::after { content:''; position:absolute; left:-8%; right:-8%; top:48%; height:6%;
-                               background:var(--accent); border-radius:3px; }
-  .num.played .playedInfo { display:flex; flex-direction:column; align-items:center; justify-content:center;
-                             gap:.35vh; padding:0 .5vw; width:100%; }
-  .num.played .playedInfo .pt { font-size:1.9vh; font-weight:800; line-height:1.18; text-align:center;
-                                 color:var(--past); overflow:hidden; max-height:4.6vh; }
-  .num.played .playedInfo .pa { font-size:1.3vh; font-weight:600; color:var(--dim); text-transform:uppercase;
-                                 letter-spacing:.04em; text-align:center; overflow:hidden; max-height:1.8vh; }
-  .num.played .num-badge { position:absolute; top:.6vh; right:.7vw; font-size:1.1vh; font-weight:700; color:var(--dim); }
-  .num.last { box-shadow:0 0 0 3px var(--accent), 0 0 40px rgba(255,46,99,.5); }
-
-  /* ---------- Мини-плеер (виден на сетке, пока трек не остановлен вручную) ---------- */
-  .miniplayer { display:none; padding:10px 20px; background:rgba(0,0,0,.45);
-                border-top:1px solid rgba(255,255,255,.08); align-items:center; gap:14px; flex-shrink:0; }
-  .miniplayer.on { display:flex; }
-  .miniplayer .mp-info { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; font-weight:600; }
-  .miniplayer .mp-info small { color:var(--past); font-weight:400; margin-left:8px; }
-
-  /* ---------- Плеер ---------- */
-  .stage { flex:1; min-height:0; display:grid;
-           grid-template-columns:40% 60%; grid-template-rows:52% 48%; position:relative; }
-  .zone-photo { grid-row:1; grid-column:1; display:flex; align-items:center; justify-content:center;
-                padding:2.4vh 1.6vw 1.8vh 2.4vw; min-height:0; }
-  .zone-photo img { max-width:100%; max-height:100%; object-fit:contain; border-radius:18px;
-                    box-shadow:0 18px 60px rgba(0,0,0,.65), 0 0 0 1px rgba(255,255,255,.08); }
-  .photo-ph { width:84%; aspect-ratio:1; border-radius:18px;
-              background:linear-gradient(145deg,#241f4d,#16123a); border:1px dashed rgba(255,255,255,.14);
-              display:flex; align-items:center; justify-content:center; font-size:9vh; color:rgba(255,255,255,.13); }
-  .zone-info { grid-row:1; grid-column:2; display:flex; flex-direction:column; justify-content:center;
-               padding:2.4vh 3.5vw 1.8vh 1.6vw; min-height:0; gap:1.6vh; position:relative; }
-  .zone-info .title { font-size:8.6vh; font-weight:800; line-height:1.03; letter-spacing:-.02em;
-                      text-shadow:0 4px 40px rgba(255,46,99,.35); overflow-wrap:break-word; }
-  .zone-info .artist { font-size:4.8vh; font-weight:600; color:var(--accent);
-                       text-transform:uppercase; letter-spacing:.06em; line-height:1.1; }
-  .zone-info .divider { width:110px; height:5px; border-radius:3px;
-                        background:linear-gradient(90deg,var(--accent),var(--accent2)); }
-  .zone-info .badge { position:absolute; top:1.6vh; right:2vw; font-size:3.4vh; font-weight:800; color:var(--dim); }
-  .zone-lyrics { grid-row:2; grid-column:1/-1; position:relative; overflow:hidden;
-                 border-top:1px solid rgba(255,255,255,.07);
-                 background:linear-gradient(180deg, rgba(255,255,255,.02), transparent); }
-  .lyr-track { position:absolute; left:0; right:0; top:0; padding:0 4vw; text-align:center;
-               transition:transform .45s cubic-bezier(.4,0,.2,1); }
-  .line { font-size:6.5vh; font-weight:700; line-height:1.3; padding:.4vh 0; color:var(--dim);
-          opacity:0; transition:color .3s, opacity .35s, transform .35s; }
-  .line.n2 { opacity:.2; } .line.n1 { opacity:.44; color:var(--past); }
-  .line.active { opacity:1; transform:scale(1.04); }
-  .line .w { display:inline-block; margin:0 .26em; color:inherit; }
-  .line.active .w { color:var(--past); transition:color .12s, text-shadow .12s; }
-  .line.active .w.sung { color:#fff; text-shadow:0 0 24px var(--accent), 0 0 52px rgba(255,46,99,.5); }
-
-  .bar { padding:12px 20px; background:rgba(0,0,0,.35); border-top:1px solid rgba(255,255,255,.08);
-         display:flex; align-items:center; gap:10px; flex-shrink:0; }
-  .prog { flex:1; height:6px; background:rgba(255,255,255,.12); border-radius:3px; cursor:pointer; }
-  .fill { height:100%; width:0; border-radius:3px; background:linear-gradient(90deg,var(--accent),var(--accent2)); }
-  .time { font-size:13px; color:var(--past); min-width:44px; font-variant-numeric:tabular-nums; }
-
-  /* ---------- Модалки (бланки / сохранённые игры) ---------- */
-  .sync { position:fixed; inset:0; background:rgba(8,6,20,.97); z-index:70; display:none;
-          flex-direction:column; padding:18px 36px; }
-  .sync.on { display:flex; }
-  .sync h3 { margin:0 0 5px; } .sync p { margin:0 0 12px; color:var(--past); font-size:14px; }
-  .sync-list { flex:1; overflow-y:auto; }
-  .sync-actions { display:flex; gap:10px; padding-top:12px; }
-  .row { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:14px; align-items:flex-end; }
-  .full { width:100%; }
-  .sg-row { padding:12px 14px; border-radius:9px; background:rgba(255,255,255,.03); margin-bottom:8px;
-             display:flex; align-items:center; gap:14px; }
-  .sg-row .tt { flex:1; }
-  .sg-row .tt small { color:var(--past); display:block; font-size:12px; margin-top:2px; }
-</style>
+<link rel="stylesheet" href="/game.css">
 </head>
 <body>
 
 <!-- ============ ИГРА ============ -->
 <div class="view on" id="vGrid">
   <div class="top">
-    <div class="fld"><label class="f">Раунды</label><div id="roundTabs" style="display:flex;gap:6px"></div></div>
-    <button class="sec" id="btnRandom">Случайное число</button>
-    <button class="gh" id="btnUndo">Сбросить последнюю</button>
-    <button class="gh" id="btnResetPlayed">Сбросить все</button>
-    <button class="sec" id="btnBlanks">Бланки для участников</button>
-    <button class="sec" id="btnSaveGame">Сохранить игру</button>
-    <button class="sec" id="btnSavedGames">Сохранённые игры</button>
+    <div class="seg" id="roundTabs"></div>
+    <button id="btnRandom">Случайное число</button>
+    <button class="gh" id="btnUndo">Отменить песню</button>
     <div class="sp"></div>
     <span class="status" id="gStatus"></span>
-    <span class="status" id="whoAmI"></span>
-    <button class="sec" id="btnToSetup">⚙ Настройка</button>
-    <button class="gh" id="btnOffline" title="Игры, сохранённые на этом компьютере">Без интернета</button>
-    <button class="gh" id="btnLogout">Выйти</button>
-    <button class="gh" id="btnFullG">⛶</button>
+    <button class="sec" id="btnCrazy">Crazy-меню</button>
+    <button class="sec" id="btnWatch">Все бланки</button>
+    <div class="more" id="more">
+      <button class="gh" id="btnMore" aria-haspopup="true">Ещё</button>
+      <div class="more-list">
+        <button id="btnBlanks">Бланки для участников</button>
+        <button id="btnSaveGame">Сохранить игру</button>
+        <button id="btnSavedGames">Сохранённые игры</button>
+        <button id="btnToSetup">Настройка раундов</button>
+        <hr>
+        <button id="btnResetPlayed">Начать раунд заново</button>
+        <button id="btnFullG">Во весь экран</button>
+        <button id="btnOffline" title="Игры, сохранённые на этом компьютере">Играть без интернета</button>
+        <hr>
+        <button id="btnLogout">Выйти</button>
+        <div class="who" id="whoAmI"></div>
+      </div>
+    </div>
   </div>
-  <div id="gridWrap"></div>
-  <div class="miniplayer" id="miniPlayer">
-    <div class="mp-info" id="miniInfo"></div>
-    <button class="sec" id="miniPlayPause">⏸</button>
-    <button class="gh" id="miniExpand">Открыть плеер</button>
+  <div class="bw-strip" id="stripGrid"></div>
+  <div class="bw-row">
+    <div id="gridWrap"></div>
+    <div class="bw-side" id="watchSide"></div>
+  </div>
+  <div class="now" id="miniPlayer">
+    <span id="miniBarrel"></span>
+    <div class="tt"><b id="miniTitle"></b><small id="miniArtist"></small></div>
+    <div class="prog" id="miniProg"><div class="fill" id="miniFill"></div></div>
+    <button class="sec" id="miniPlayPause">Пауза</button>
+    <button class="sec" id="miniExpand">Слова на экран</button>
   </div>
 </div>
 
 <!-- ============ ПЛЕЕР ============ -->
 <div class="view" id="vPlay">
   <div class="stage">
-    <div class="zone-photo" id="zonePhoto"><div class="photo-ph">♪</div></div>
-    <div class="zone-info">
-      <div class="badge" id="zBadge"></div>
-      <div class="title" id="zTitle"></div>
-      <div class="divider"></div>
-      <div class="artist" id="zArtist"></div>
+    <div class="song">
+      <div class="pic" id="zPic"></div>
+      <div><div class="title" id="zTitle"></div><div class="artist" id="zArtist"></div></div>
     </div>
     <div class="zone-lyrics" id="zoneLyrics"><div class="lyr-track" id="lyrTrack"></div></div>
   </div>
+  <div class="bw-strip" id="stripPlay"></div>
   <div class="bar">
-    <button class="sec" id="btnBack">← К числам</button>
-    <button id="btnPlay">▶</button>
-    <button class="sec" id="btnHook">↻ Припев</button>
-    <button class="sec" id="btnStart">⏮ С начала</button>
-    <span class="time" id="tCur">0:00</span>
+    <button class="sec" id="btnBack">К числам</button>
+    <button class="sec" id="btnPlay">Пауза</button>
+    <button class="gh" id="btnHook">Припев</button>
+    <button class="gh" id="btnStart">С начала</button>
     <div class="prog" id="prog"><div class="fill" id="fill"></div></div>
-    <span class="time" id="tDur">0:00</span>
-    <button class="gh" id="btnFullP">⛶</button>
+    <span class="time"><span id="tCur">0:00</span> из <span id="tDur">0:00</span></span>
+    <button class="gh" id="btnFullP">Во весь экран</button>
   </div>
 </div>
 
 <!-- ============ БЛАНКИ ДЛЯ УЧАСТНИКОВ ============ -->
 <div class="sync" id="blanksView">
   <h3>Бланки для участников</h3>
-  <p>Бланки собираются автоматически из <b>сохранённой игры</b>: раскладка блоков
-     в ней уже зафиксирована, поэтому напечатанное гарантированно совпадёт с тем,
-     что реально прозвучит. Укажите только количество участников — каждый получит
-     по бланку на каждый блок (обычно три листа за игру), треки на бланках
-     перемешаны в случайном порядке. На выходе — готовый PDF, страницы идут
-     по блокам: сначала весь первый, потом второй, потом третий.</p>
+  <p>Бланки собираются из <b>сохранённой игры</b>, поэтому напечатанное точно совпадёт с тем, что
+     прозвучит. Укажите число участников: каждый получит по листу на каждый раунд, песни на листах
+     перемешаны. На лицевой стороне игровое поле и номер бланка, по нему программа сама следит за игрой и
+     называет победителя. На обороте правила и crazy-меню.</p>
   <div class="row">
     <div class="fld full"><label class="f">Сохранённая игра</label>
       <select id="bnGame" class="full"></select></div>
@@ -184,6 +86,12 @@
   <div class="row">
     <div class="fld"><label class="f">Участников</label>
       <input type="number" id="bnCount" min="1" max="300" value="20" style="width:110px"></div>
+    <div class="fld"><label class="f">Что печатать</label>
+      <select id="bnSides">
+        <option value="both">Бланк и оборот — печать с двух сторон</option>
+        <option value="front">Только лицевая — обороты уже напечатаны</option>
+        <option value="back">Только оборот — один лист, чтобы размножить</option>
+      </select></div>
     <div class="fld" style="flex:1"><label class="f">&nbsp;</label>
       <span class="status" id="blanksPoolInfo"></span></div>
   </div>
@@ -191,8 +99,10 @@
   <!-- Оформление вынесено под спойлер: в 99% случаев его трогать не нужно,
        значения запоминаются между запусками и подставляются сами. -->
   <details id="bnDesign" style="margin:10px 0 4px">
-    <summary style="cursor:pointer;color:#8a87b8;font-size:13px;user-select:none">Оформление бланка (заголовок, номинация, QR)</summary>
+    <summary>Оформление бланка: цены, заголовок, номинация, QR</summary>
     <div style="padding-top:10px">
+      <p class="hint">Цены crazy-меню. Печатаются на обороте, и по ним же считает программа. «Заказать клетку» — цена первой песни, каждая следующая вдвое дороже.</p>
+      <div class="row" id="bnPrices"></div>
       <div class="row">
         <div class="fld"><label class="f">Заголовок</label><input type="text" id="bnTitle" style="width:280px"></div>
         <div class="fld"><label class="f">Подпись внизу</label><input type="text" id="bnTagline" style="width:220px"></div>
@@ -203,7 +113,6 @@
       <div class="row">
         <div class="fld full"><label class="f">Ссылка для QR-кода (необязательно — соцсеть, Telegram и т.д.)</label><input type="text" id="bnQrUrl" class="full" placeholder="https://..."></div>
       </div>
-      <p style="font-size:12px;color:#4a4868;margin:2px 0 0">Строка «N раунд: Собери комбинацию…» подставляется автоматически по номеру блока.</p>
     </div>
   </details>
 
@@ -237,6 +146,9 @@
 <script src="/shared.js"></script>
 <script src="/license-key.js"></script>
 <script src="/offline-store.js"></script>
+<script src="/blanks-core.js"></script>
+<script src="/blanks-watch.js"></script>
+<script src="/crazy-menu.js"></script>
 <script>
 /* ========== Данные с сервера ========== */
 let bank = [];
@@ -249,9 +161,9 @@ function renderRoundTabs(){
   settings.rounds.forEach((r,i)=>{
     const cnt=Object.values(r.map||{}).filter(Boolean).length;
     const b=document.createElement('button'); b.type='button';
-    b.className='sec'+(i===settings.activeRound?' on':'');
-    b.style.cssText='display:flex;flex-direction:column;align-items:center;line-height:1.3;padding:8px 14px';
-    b.innerHTML=`<span>Раунд ${i+1}</span><span style="font-size:11px;opacity:.75">${r.category?r.category+' · '+cnt:'не задан'}</span>`;
+    b.className=i===settings.activeRound?'on':'';
+    b.textContent=`Раунд ${i+1}`;
+    b.title=r.category?`${r.category}, песен: ${cnt}`:'раунд не расставлен';
     b.onclick=()=>{ settings.activeRound=i; apiSaveSettings(settings); renderRoundTabs(); renderGrid(); };
     box.appendChild(b);
   });
@@ -262,32 +174,36 @@ function renderGrid(){
   const r=activeRound();
   const size=+r.size||30;
   const cols = size<=20?5 : size<=30?6 : size<=40?8 : 10;
-  const wrap=$('gridWrap');
-  wrap.style.gridTemplateColumns=`repeat(${cols},1fr)`;
-  wrap.style.gridTemplateRows=`repeat(${Math.ceil(size/cols)},1fr)`;
+  const wrap=$('gridWrap'), rows=Math.ceil(size/cols);
+  wrap.style.gridTemplateColumns=`repeat(${cols},minmax(0,1fr))`;
+  wrap.style.gridTemplateRows=`repeat(${rows},minmax(0,1fr))`;
+  wrap.style.setProperty('--k', Math.min(10/cols, 6/rows).toFixed(2));   // чисел меньше — текст крупнее
   wrap.innerHTML='';
-  const map=r.map||{}, played=r.played||{};
+  const map=r.map||{}, played=r.played||{}, queue=crazy.queue();
+  const last=(r.history||[]).filter(n=>played[n]).pop();
   for(let i=1;i<=size;i++){
     const tid=map[i], t=tid?trackById(bank,tid):null;
     const d=document.createElement('div');
-    const isPlayed=!!played[i];
-    d.className='num'+(t?'':' empty')+(isPlayed?' played':'');
-    const fs = size<=20?'6.4vh' : size<=30?'5.4vh' : size<=40?'4.6vh':'3.9vh';
-    if(isPlayed && t){
-      d.innerHTML=`<span class="num-badge">№${i}</span>`+
-                  `<div class="playedInfo"><div class="pt">${escapeHtml(t.title||'без названия')}</div><div class="pa">${escapeHtml(t.artist||'')}</div></div>`;
-    } else {
-      d.innerHTML=`<div class="d" style="font-size:${fs}"><span>${i}</span></div>`;
-    }
+    const isPlayed=!!played[i] && !!t, turn=queue.indexOf(i);
+    d.className='num'+(t?'':' empty')+(isPlayed?' played':'')+(isPlayed && i==last?' last':'')+(turn===0?' pick':turn>0?' queued':'');
+    d.innerHTML = isPlayed
+      ? `<div class="pt">${escapeHtml(t.title||'без названия')}</div><div class="pa">${escapeHtml(t.artist||'')}</div>`
+      : i+(turn>=0?`<span class="q">${turn?`заказ, ${turn+1}-й`:'заказ'}</span>`:'');
     d.onclick=()=>{ if(t) openTrack(t,i); };
     wrap.appendChild(d);
   }
+  // Есть заказ из crazy-меню — следующей звучит он, а не случайное число.
+  $('btnRandom').textContent = queue.length ? `Включить заказ: ${queue[0]}` : 'Случайное число';
   const cnt=Object.values(map).filter(Boolean).length;
-  say('gStatus', `Раунд ${settings.activeRound+1}${r.category?' · '+r.category:''}: ${cnt} из ${size} расставлено`);
+  say('gStatus', cnt<size ? `Расставлено песен: ${cnt} из ${size}` : '');
+  watch.update();
 }
 function say(el,t,err){ const e=$(el); e.innerHTML=t; e.className='status'+(err?' err':''); }
 $('btnResetPlayed').onclick = () => {
-  const r=activeRound(); r.played={}; r.history=[];
+  const r=activeRound(), n=(r.history||[]).length;
+  if(n && !confirm(`Раунд ${settings.activeRound+1} начнётся заново: прозвучало песен ${n}, отметки сотрутся. Продолжить?`)) return;
+  r.played={}; r.history=[];
+  watch.afterReset();
   apiSaveSettings(settings); renderGrid();
 };
 $('btnUndo').onclick = () => {
@@ -295,16 +211,18 @@ $('btnUndo').onclick = () => {
   if(!h.length) return say('gStatus','Нечего отменять', true);
   const n=h.pop();
   if(r.played) delete r.played[n];
-  apiSaveSettings(settings); renderGrid(); say('gStatus',`Отметка с числа ${n} снята`);
+  apiSaveSettings(settings); renderGrid(); say('gStatus',`Песня под числом ${n} отменена`);
 };
 $('btnRandom').onclick = () => {
   const r=activeRound(); const map=r.map||{}, played=r.played||{};
+  const order=crazy.queue()[0];
+  if(order) return openTrack(trackById(bank,map[order]), order);
   const avail=Object.keys(map).filter(n=>map[n]&&!played[n]);
   if(!avail.length) return say('gStatus','Все треки раунда уже сыграны', true);
   const n=avail[Math.floor(Math.random()*avail.length)];
-  [...$('gridWrap').children].forEach(c=>c.classList.remove('last'));
+  [...$('gridWrap').children].forEach(c=>c.classList.remove('pick'));
   const el=$('gridWrap').children[n-1];
-  if(el){ el.classList.add('last'); el.scrollIntoView({block:'center'}); }
+  if(el){ el.classList.add('pick'); el.scrollIntoView({block:'center'}); }
   say('gStatus',`Выпало число ${n}`);
 };
 $('btnToSetup').onclick = () => goTo('/setup');
@@ -322,6 +240,8 @@ window.onSettingsConflict = (fresh, why) => {
 $('btnLogout').onclick = async () => { await fetch('/api/logout', { method:'POST' }); location.href = '/login'; };
 function toggleFull(){ if(!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); }
 $('btnFullG').onclick=toggleFull; $('btnFullP').onclick=toggleFull;
+// «Ещё»: открыть по кнопке, закрыть нажатием куда угодно.
+document.addEventListener('click', e=>$('more').classList.toggle('on', !!e.target.closest('#btnMore') && !$('more').classList.contains('on')));
 
 /* ========== ПЛЕЕР ==========
    Трек НЕ обрывается при выходе на сетку — играет в фоне, пока его явно не
@@ -329,7 +249,7 @@ $('btnFullG').onclick=toggleFull; $('btnFullP').onclick=toggleFull;
    не откроют другой трек. Повторное открытие ТОГО ЖЕ трека (например, чтобы
    просто посмотреть текст ещё раз) не перезапускает его с начала — плеер
    просто снова показывается в текущей позиции воспроизведения. */
-let lines=[], lastActive=-1, currentTrackId=null, currentHook=0;
+let lines=[], lastActive=-1, currentTrackId=null, currentHook=0, currentNumber=0;
 function openTrack(t, number){
   const isSame = currentTrackId===t.id;
   show('vPlay');
@@ -338,8 +258,10 @@ function openTrack(t, number){
     currentHook=+t.hook||0;
     lines=t.lines||[]; lastActive=-1;
     $('zTitle').textContent=t.title||''; $('zArtist').textContent=t.artist||'';
-    $('zBadge').textContent = number?'№'+number:'';
-    $('zonePhoto').innerHTML = t.photoUrl ? `<img src="${t.photoUrl}">` : '<div class="photo-ph">♪</div>';
+    const len=(t.title||'').length;
+    $('zTitle').className='title'+(len>34?' s':len>16?' m':'');
+    $('zPic').innerHTML=(t.photoUrl?`<img src="${t.photoUrl}" alt="">`:'')+(number?barrel(number):'');
+    currentNumber=number||0;
     audio.src = t.audioUrl||'';
     renderLines();
     audio.addEventListener('loadedmetadata', function once(){
@@ -352,17 +274,18 @@ function openTrack(t, number){
     const r=activeRound();
     r.played=r.played||{}; r.history=r.history||[];
     if(!r.played[number]){ r.played[number]=true; r.history.push(number); }
+    watch.update();
     apiSaveSettings(settings);
   }
 }
 const show = v => ['vGrid','vPlay'].forEach(x=>$(x).classList.toggle('on', x===v));
 $('btnBack').onclick=()=>{
-  show('vGrid'); renderGrid(); updateMiniPlayer();
+  show('vGrid'); renderGrid(); updateMiniPlayer(); watch.celebrate();
 };
 $('btnHook').onclick=()=>{ audio.currentTime=currentHook; audio.play(); };
 $('btnStart').onclick=()=>{ audio.currentTime=0; audio.play(); };
 $('btnPlay').onclick=()=>{ if(audio.paused) audio.play(); else audio.pause(); };
-$('prog').onclick=e=>{ const r=$('prog').getBoundingClientRect(); audio.currentTime=((e.clientX-r.left)/r.width)*audio.duration; };
+['prog','miniProg'].forEach(id=>$(id).onclick=e=>{ const r=$(id).getBoundingClientRect(); if(audio.duration) audio.currentTime=((e.clientX-r.left)/r.width)*audio.duration; });
 document.addEventListener('keydown', e=>{
   if(!$('vPlay').classList.contains('on')) return;
   if(e.code==='Escape') $('btnBack').click();
@@ -376,11 +299,13 @@ function updateMiniPlayer(){
   const on = !!(currentTrackId && audio.src);
   $('miniPlayer').classList.toggle('on', on);
   if(!on) return;
-  $('miniInfo').textContent = `${$('zTitle').textContent}`;
-  $('miniPlayPause').textContent = audio.paused ? '▶ Продолжить' : '⏸ Пауза';
+  $('miniBarrel').innerHTML = currentNumber ? barrel(currentNumber) : '';
+  $('miniTitle').textContent = $('zTitle').textContent;
+  $('miniArtist').textContent = $('zArtist').textContent;
+  $('miniPlayPause').textContent = $('btnPlay').textContent = audio.paused ? 'Продолжить' : 'Пауза';
 }
 $('miniPlayPause').onclick=()=>{ if(audio.paused) audio.play(); else audio.pause(); };
-$('miniExpand').onclick=()=>{ show('vPlay'); };
+$('miniExpand').onclick=()=>{ show('vPlay'); positionTrack(lastActive<0?0:lastActive); };
 audio.addEventListener('play', updateMiniPlayer);
 audio.addEventListener('pause', updateMiniPlayer);
 
@@ -418,10 +343,11 @@ function tick(){
       for(let k=0;k<ws.length;k++) ws[k].classList.toggle('sung', (lines[i].words[k]||{}).start<=t); }
   }
   if(act!==lastActive){ positionTrack(act); lastActive=act; }
-  $('fill').style.width=((t/audio.duration)*100||0)+'%'; $('tCur').textContent=fmt(t);
 }
 audio.addEventListener('timeupdate', ()=>{
-  if($('vPlay').classList.contains('on')) tick(); else $('tCur').textContent=fmt(audio.currentTime);
+  if($('vPlay').classList.contains('on')) tick();
+  $('fill').style.width=$('miniFill').style.width=((audio.currentTime/audio.duration)*100||0)+'%';
+  $('tCur').textContent=fmt(audio.currentTime);
 });
 audio.addEventListener('loadedmetadata', ()=>$('tDur').textContent=fmt(audio.duration));
 window.addEventListener('resize', ()=>positionTrack(lastActive<0?0:lastActive));
@@ -441,9 +367,8 @@ window.addEventListener('resize', ()=>positionTrack(lastActive<0?0:lastActive));
 // Оформление бланков одно на все игры и живёт в общих настройках рядом с
 // раундами — чтобы номинацию и ссылку для QR не вбивать заново каждый раз.
 function blanksDesign(){
-  return Object.assign({
-    title: 'МУЗЫКАЛЬНОЕ ЛОТО', tagline: 'Давайте общаться!', nomination: '', qrUrl: '',
-  }, settings.blanksDesign || {});
+  const d = Object.assign({ tagline: 'Давайте общаться!', nomination: '', qrUrl: '', sides: 'both' }, settings.blanksDesign || {});
+  return Object.assign(d, { title: MBBlanks.cleanTitle(d.title), prices: MBBlanks.menuPrices(d.prices) });
 }
 let blanksGames = [];
 
@@ -454,6 +379,8 @@ async function openBlanksModal(){
   $('bnTagline').value = d.tagline;
   $('bnNomination').value = d.nomination;
   $('bnQrUrl').value = d.qrUrl;
+  $('bnSides').value = d.sides;
+  $('bnPrices').innerHTML = MBCrazy.pricesHtml(d.prices);
 
   const sel = $('bnGame');
   sel.innerHTML = '<option value="">Загрузка…</option>';
@@ -484,15 +411,17 @@ function updateBlanksInfo(){
   const g = blanksGames.find(x => x.id === $('bnGame').value);
   if(!g) return say('blanksPoolInfo', '');
   const players = Math.max(1, Math.min(300, +$('bnCount').value || 1));
-  const pages = g.roundsCount * players;
-  let msg = `${g.roundsCount} блок(ов) · ${g.trackCount} треков · получится ${pages} лист(ов): по ${g.roundsCount} на каждого участника`;
+  const sides = $('bnSides').value;
+  if(sides==='back') return say('blanksPoolInfo', 'Один лист с правилами и crazy-меню. Оборот у всех бланков одинаковый, его можно размножить заранее.');
+  let msg = `Получится листов: ${g.roundsCount * players}, по ${g.roundsCount} на каждого участника. `
+    + (sides==='both' ? 'В печати выберите «с двух сторон».' : 'Заложите в принтер листы с готовым оборотом.');
 
   // Клеток на бланке всегда 25. Если в блоке треков меньше — часть клеток
   // будет пустой, и узнать об этом лучше сейчас, а не разглядывая уже
   // напечатанную пачку из ста листов.
   const small = (g.roundSizes || []).map((n, i) => ({ n, i })).filter(x => x.n < 25);
   if(small.length){
-    msg += '<br><span style="color:#ffb020">Внимание: ' + small.map(x =>
+    msg += '<br><span class="warn">Внимание: ' + small.map(x =>
       `в блоке ${x.i + 1} всего ${x.n} трек(ов) — ${25 - x.n} клеток на бланке останутся пустыми`).join('; ') + '.</span>';
   }
   say('blanksPoolInfo', msg);
@@ -500,10 +429,12 @@ function updateBlanksInfo(){
 
 function saveBlanksDesign(){
   settings.blanksDesign = {
-    title: $('bnTitle').value.trim() || 'МУЗЫКАЛЬНОЕ ЛОТО',
+    title: $('bnTitle').value.trim() || MBBlanks.TITLE,
     tagline: $('bnTagline').value.trim(),
     nomination: $('bnNomination').value.trim(),
     qrUrl: $('bnQrUrl').value.trim(),
+    sides: $('bnSides').value,
+    prices: MBCrazy.readPrices($('bnPrices')),
   };
   settings.blanksGameId = $('bnGame').value;
   apiSaveSettings(settings);
@@ -514,18 +445,25 @@ $('btnBlanks').onclick = openBlanksModal;
 $('btnBlanksClose').onclick = () => $('blanksView').classList.remove('on');
 $('bnGame').onchange = updateBlanksInfo;
 $('bnCount').oninput = updateBlanksInfo;
+$('bnSides').onchange = updateBlanksInfo;
 
-$('btnBlanksPdf').onclick = () => {
+$('btnBlanksPdf').onclick = async () => {
   const id = $('bnGame').value;
   if(!id) return say('blanksStatus', 'Выберите сохранённую игру', true);
   const players = Math.max(1, Math.min(300, +$('bnCount').value || 1));
   $('bnCount').value = players;
   const d = saveBlanksDesign();
-  const q = new URLSearchParams({ players, title: d.title, tagline: d.tagline, nomination: d.nomination, qrUrl: d.qrUrl });
+  const q = new URLSearchParams({ players, title: d.title, tagline: d.tagline, nomination: d.nomination, qrUrl: d.qrUrl, sides: d.sides });
+  Object.keys(d.prices).forEach(k => q.set('price_' + k, d.prices[k]));
   // PDF стримится по мере отрисовки, поэтому обычная навигация подходит лучше
   // fetch+Blob: браузер сам показывает скачивание, а память не забивается
   // сотней страниц целиком.
-  say('blanksStatus', `Готовим PDF на ${players} участник(ов)…`);
+  say('blanksStatus', 'Готовим PDF…');
+  // Сначала запоминаем, сколько бланков ушло в печать: без этого программа не
+  // будет за ними следить, и выяснится это уже посреди вечера.
+  // Оборот — это не бланки, в счёт он не идёт.
+  try { if(d.sides !== 'back'){ await apiBlanksCount(id, { printed: players }); await loadDecks(); } }
+  catch(e){ return say('blanksStatus', 'Не получилось: '+e.message+'. Проверьте интернет и нажмите ещё раз.', true); }
   window.location.href = `/api/saved-games/${encodeURIComponent(id)}/blanks.pdf?${q}`;
   setTimeout(() => say('blanksStatus', 'PDF отправлен в загрузки'), 1800);
 };
@@ -547,6 +485,81 @@ function openTrackList(id){
 function downloadTrackList(id){
   window.location.href = `/api/saved-games/${encodeURIComponent(id)}/tracklist?download=1`;
 }
+
+/* ========== КТО ВЫИГРЫВАЕТ ==========
+   Экран и правила — в blanks-watch.js. Здесь — какие бланки относятся к
+   текущему раунду. Играют по раундам с этой страницы, а печатали по
+   сохранённой игре, поэтому ищем среди напечатанных ту, чьи песни стоят в
+   раунде. Номера раундов могут не совпадать: пустые раунды в сохранённую
+   игру не попадают. */
+let decks = [];
+async function loadDecks(){
+  const r = await fetch('/api/blank-decks', { cache:'no-store' });
+  if(!r.ok) throw new Error('не удалось загрузить бланки');
+  decks = await r.json();
+  watch.update();
+}
+async function apiBlanksCount(id, body){
+  const r = await fetch(`/api/saved-games/${encodeURIComponent(id)}/blanks-count`, { method:'PUT',
+    headers:{'Content-Type':'application/json'}, body: JSON.stringify(body) });
+  if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error || 'сервер не ответил');
+}
+function currentDeck(){
+  const here = new Set(Object.values(activeRound().map||{}).filter(Boolean));
+  if(!here.size) return null;
+  const found = [];
+  decks.forEach(d => {
+    let best = null;
+    d.rounds.forEach((rr, ri) => {
+      const pool = MBBlanks.roundPool(rr);
+      const lost = pool.filter(id => !here.has(id)).length;
+      // Меньше половины общих песен — это бланки от другой игры.
+      if(!pool.length || lost > pool.length/2) return;
+      const same = ri === settings.activeRound;
+      if(!best || lost < best.lost || (lost === best.lost && same)) best = { d, rr, ri, lost };
+    });
+    if(best) found.push(best);
+  });
+  if(!found.length) return null;
+  const min = Math.min(...found.map(f => f.lost));
+  const fit = found.filter(f => f.lost === min);
+  const f = fit.find(x => x.d.id === settings.blanksGameId) || fit[0];
+  return {
+    gameId: f.d.id, gameName: f.d.name, count: f.d.blanksCount, lost: f.lost,
+    cards: MBBlanks.buildCards(f.d.id, f.rr, f.ri, f.d.blanksCount),
+    choices: fit.map(x => ({ id: x.d.id, name: x.d.name })),
+  };
+}
+const watch = MBWatch.create({
+  round: activeRound,
+  roundNo: () => settings.activeRound+1,
+  prevOut: () => MBWatch.outAfter(settings.rounds[settings.activeRound-1]),
+  deck: currentDeck,
+  setCount: async n => { await apiBlanksCount(currentDeck().gameId, { count: n }); await loadDecks(); },
+  choose: id => { settings.blanksGameId = id; apiSaveSettings(settings); },
+  track: id => trackById(bank, id),
+  save: () => apiSaveSettings(settings),
+  emptyNote: 'Для песен этого раунда бланки ещё не печатали. Нажмите «Ещё», «Сохранить игру», потом «Бланки для участников» и скачайте PDF: на листах будут номера, и программа начнёт за ними следить.',
+  strips: [$('stripGrid'), $('stripPlay')],
+  side: $('watchSide'),
+  onUpdate: () => crazy.render(),
+});
+/* ========== CRAZY-МЕНЮ ========== */
+const crazy = MBCrazy.create({
+  watch,
+  round: activeRound,
+  rounds: () => settings.rounds,
+  roundNo: () => settings.activeRound+1,
+  track: id => trackById(bank, id),
+  prices: () => blanksDesign().prices,
+  ledger: () => settings.crazySales,
+  setLedger: list => { settings.crazySales = list; },
+  save: () => apiSaveSettings(settings),
+  toGrid: text => { show('vGrid'); renderGrid(); if(text) say('gStatus', text); watch.celebrate(); },
+});
+$('btnCrazy').onclick = crazy.open;
+const barrel = MBWatch.barrel;
+$('btnWatch').onclick = () => { watch.openBoard(); loadDecks().catch(e=>console.error(e)); };
 
 /* ========== СОХРАНЁННЫЕ ИГРЫ ========== */
 async function apiListSavedGames(){ const r=await fetch('/api/saved-games'); if(!r.ok) return []; return r.json(); }
@@ -575,8 +588,8 @@ async function saveGameToComputer(id, statusEl, btnEl){
         + (p.failed ? ` · не скачалось: ${p.failed}` : '');
     });
     statusEl.innerHTML = res.failed
-      ? `<span style="color:#ffb020">Сохранена, но ${res.failed} файл(ов) не скачались — нажмите «Сохранить» ещё раз, докачаются только они.</span>`
-      : '✓ Сохранена на этом компьютере. Играть без интернета — кнопка «Без интернета» вверху.';
+      ? `<span class="warn">Сохранена, но ${res.failed} файл(ов) не скачались — нажмите «Сохранить» ещё раз, докачаются только они.</span>`
+      : 'Сохранена на этом компьютере. Играть без интернета — «Ещё», «Играть без интернета».';
   }catch(e){
     statusEl.textContent = 'Не получилось: '+e.message;
   }finally{
@@ -592,20 +605,20 @@ $('btnSaveGame').onclick = async () => {
   }catch(e){ say('gStatus', e.message, true); }
 };
 async function renderSavedGames(){
-  const box=$('savedGamesList'); box.innerHTML='<div style="color:#8a87b8;padding:10px">Загрузка…</div>';
+  const box=$('savedGamesList'); box.innerHTML='<div class="hint">Загрузка…</div>';
   let list=[];
   try{ list=await apiListSavedGames(); }
-  catch(e){ box.innerHTML='<div style="color:#ff2e63;padding:10px">Не удалось загрузить список</div>'; return; }
+  catch(e){ box.innerHTML='<div class="warn">Не удалось загрузить список</div>'; return; }
   const onComputer = new Set((await MBOffline.listGames().catch(()=>[])).map(g=>g.id));
   box.innerHTML='';
   if(!list.length){
-    box.innerHTML='<div style="color:#4a4868;padding:10px">Пока нет ни одной сохранённой игры. Нажмите «Сохранить игру».</div>';
+    box.innerHTML='<div class="hint">Пока нет ни одной сохранённой игры. Нажмите «Сохранить игру».</div>';
     return;
   }
   list.forEach(g=>{
     const row=document.createElement('div'); row.className='sg-row';
     row.innerHTML=`<div class="tt">${escapeHtml(g.name)}<small>${new Date(g.createdAt).toLocaleString('ru')} · ${g.roundsCount} раунд(ов) · ${g.trackCount} треков</small>
-        <small data-dl-status style="display:block">${onComputer.has(g.id)?'✓ Сохранена на этом компьютере':''}</small></div>
+        <small data-dl-status style="display:block">${onComputer.has(g.id)?'Сохранена на этом компьютере':''}</small></div>
       <button class="sec" data-edit title="Вернуть раскладку этой игры в раунды, чтобы поправить и сохранить заново">Открыть для правки</button>
       <button class="sec" data-list title="Блок, номер, название, исполнитель + проверка на повторы">Список треков</button>
       <button class="sec" data-dl>Сохранить на этот компьютер</button>
@@ -617,15 +630,17 @@ async function renderSavedGames(){
     row.querySelector('[data-list]').onclick=()=>openTrackList(g.id);
     row.querySelector('[data-edit]').onclick=()=>loadSavedGameIntoRounds(g);
     row.querySelector('[data-del]').onclick=async()=>{
-      if(!confirm(`Удалить сохранённую игру «${g.name}»? На компьютерах, где она уже сохранена для игры без интернета, она останется — убрать её оттуда можно на странице «Без интернета».`)) return;
+      const printed = decks.some(d=>d.id===g.id) ? ' По ней напечатаны бланки — программа перестанет следить, кто выигрывает.' : '';
+      if(!confirm(`Удалить сохранённую игру «${g.name}»?${printed} На компьютерах, где она уже сохранена для игры без интернета, она останется — убрать её оттуда можно на странице «Без интернета».`)) return;
       await apiDeleteSavedGame(g.id);
+      loadDecks().catch(e=>console.error(e));
       renderSavedGames();
     };
     box.appendChild(row);
   });
 }
 /* Сохранённая игра — неизменный снимок. Чтобы её поправить, раскладку
-   возвращают в раунды: дальше как обычно — «⚙ Настройка», правка, и
+   возвращают в раунды: дальше как обычно — «Настройка раундов», правка, и
    «Сохранить игру» уже исправленной (старую можно удалить). */
 async function loadSavedGameIntoRounds(g){
   const hasWork = settings.rounds.some(r=>Object.values(r.map||{}).some(Boolean));
@@ -644,7 +659,7 @@ async function loadSavedGameIntoRounds(g){
     // после сохранения перечитываем банк, чтобы новые треки играли.
     await flushSettings();
     try{ bank=await apiGetTracks(); renderGrid(); }catch(e){ console.error(e); }
-    say('gStatus', `Игра «${g.name}» в раундах — поправьте в «⚙ Настройка» и нажмите «Сохранить игру»`);
+    say('gStatus', `Игра «${g.name}» в раундах — поправьте в «Настройка раундов» и нажмите «Сохранить игру»`);
   }catch(e){ say('savedGamesStatus', 'Не получилось: '+e.message); }
 }
 $('btnSavedGames').onclick=()=>{ $('savedGamesView').classList.add('on'); renderSavedGames(); };
@@ -663,6 +678,7 @@ apiMe().then(me=>{
   }catch(e){ console.error(e); }
   if(!settings.categories||!settings.categories.length) settings.categories=['Общая'];
   renderRoundTabs(); renderGrid();
+  loadDecks().catch(e=>{ console.error(e); say('gStatus','Не удалось загрузить бланки — обновите страницу, иначе программа не назовёт победителя', true); });
 })();
 </script>
 </body>
