@@ -20,6 +20,7 @@ const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { buildTrackListText } = require('./lib/tracklist');
 const { streamBlanksPdf, MAX_PLAYERS, FONT_FILES } = require('./lib/blanks-pdf');
 const { MENU } = require('./lib/blanks-core');
+const mountRace = require('./lib/race');
 
 const app = express();
 // Сервис стоит за обратным прокси Coolify: без этого req.ip — адрес прокси
@@ -111,6 +112,13 @@ db.exec(`
   CREATE TABLE IF NOT EXISTS app_state (
     key TEXT PRIMARY KEY,
     value TEXT
+  );
+  -- Гонка бочонков (lib/race.js): постоянная ссылка ведущего /r/<code> и
+  -- его настройки гонки. Сама гонка живёт в памяти.
+  CREATE TABLE IF NOT EXISTS race_hosts (
+    owner TEXT PRIMARY KEY,
+    code TEXT NOT NULL UNIQUE,
+    data TEXT NOT NULL DEFAULT '{}'
   );
 `);
 // Сохранённые игры теперь у каждого свои: старые записи остаются за
@@ -482,6 +490,7 @@ app.delete('/api/hosts/:id', requireAdmin, (req, res) => {
     db.prepare('DELETE FROM sessions WHERE hostId = ?').run(id);
     db.prepare('DELETE FROM owner_settings WHERE owner = ?').run(owner);
     db.prepare('DELETE FROM saved_games WHERE owner = ?').run(owner);
+    db.prepare('DELETE FROM race_hosts WHERE owner = ?').run(owner);
     db.prepare('DELETE FROM hosts WHERE id = ?').run(id);
   })();
   res.json({ ok: true });
@@ -1932,6 +1941,10 @@ app.get('/api/fetch-audio', requireBank, async (req, res) => {
   }
 });
 
+/* Гонка бочонков: экран ведущего — в игре, телефоны гостей — /r/<код>,
+   без входа. Всё устройство — в lib/race.js. */
+mountRace(app, { db, requirePlayer, MENU });
+
 /* ==========================================================================
    Страницы. Игра и настройка раунда — только после входа (администратор
    или ведущий с действующим сроком), банк треков и ведущие — только
@@ -1963,6 +1976,11 @@ app.get('/admin', (req, res) => {
   sendPage(res, 'admin.html');
 });
 app.get('/login', (req, res) => sendPage(res, 'login.html'));
+// Телефон гостя в гонке. Без входа: ссылку открывают по QR в зале.
+app.get('/r/:code', (req, res) => {
+  res.set('Cache-Control', 'no-cache');
+  sendPage(res, 'race.html');
+});
 app.get('/offline', (req, res) => {
   res.set('Cache-Control', 'no-cache');
   sendPage(res, 'offline.html');

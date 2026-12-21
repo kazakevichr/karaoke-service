@@ -18,6 +18,7 @@
     <button class="gh" id="btnUndo">Отменить песню</button>
     <div class="sp"></div>
     <span class="status" id="gStatus"></span>
+    <button class="sec" id="btnRace" title="Конкурс голосом: гости кричат в телефоны, бочонки катятся">Гонка</button>
     <button class="sec" id="btnCrazy">Crazy-меню</button>
     <button class="sec" id="btnWatch">Все бланки</button>
     <div class="more" id="more">
@@ -149,6 +150,8 @@
 <script src="/blanks-core.js"></script>
 <script src="/blanks-watch.js"></script>
 <script src="/crazy-menu.js"></script>
+<script src="/vendor/qrcode.js"></script>
+<script src="/race-host.js"></script>
 <script>
 /* ========== Данные с сервера ========== */
 let bank = [];
@@ -560,6 +563,18 @@ const crazy = MBCrazy.create({
 $('btnCrazy').onclick = crazy.open;
 const barrel = MBWatch.barrel;
 $('btnWatch').onclick = () => { watch.openBoard(); loadDecks().catch(e=>console.error(e)); };
+/* ========== ГОНКА БОЧОНКОВ ==========
+   Конкурс голосом для первого блока: экран — race-host.js, телефоны гостей —
+   /r/<код>, сервер — lib/race.js. На старте песня встаёт на паузу: колонки
+   не должны перекрикивать гостей. */
+const race = MBRace.create({
+  pauseMusic: () => audio.pause(),
+  setBlanksQr: url => {
+    settings.blanksDesign = Object.assign({}, settings.blanksDesign || {}, { qrUrl: url });
+    apiSaveSettings(settings);
+  },
+});
+$('btnRace').onclick = race.open;
 
 /* ========== СОХРАНЁННЫЕ ИГРЫ ========== */
 async function apiListSavedGames(){ const r=await fetch('/api/saved-games'); if(!r.ok) return []; return r.json(); }
