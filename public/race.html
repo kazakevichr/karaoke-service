@@ -1,0 +1,582 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0e19">
+<title>Гонка бочонков — Музлото</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<style>
+  /* Телефон гостя в гонке бочонков (сервер — lib/race.js). Цвета и шрифты —
+     те же, что у экрана игры (game.css). Шрифтов только два файла: страницу
+     открывают по мобильному интернету, прямо в зале. */
+  @font-face { font-family:'Sofia Sans'; font-weight:400; font-display:swap; src:url(/fonts/SofiaSans-400.ttf); }
+  @font-face { font-family:'Sofia Sans Condensed'; font-weight:700; font-display:swap; src:url(/fonts/SofiaSansCondensed-700.ttf); }
+  :root { color-scheme:dark;
+    --bg:#0a0e19; --surf:#0f1523; --raise:#172036; --mark:#3a4561; --line:rgb(226 232 255 / .09); --line2:rgb(226 232 255 / .25);
+    --ink:#eef1f7; --ink2:#b0b8c9; --ink3:#8a94aa; --red:#d92d45; --blue:#2f5bf0; --blue2:#8fadff; --amber:#f0a83a;
+    --cond:'Sofia Sans Condensed','Arial Narrow',Arial,sans-serif; --sans:'Sofia Sans',-apple-system,'Segoe UI',Arial,sans-serif; }
+  * { box-sizing:border-box; -webkit-tap-highlight-color:transparent; }
+  html { touch-action:manipulation; }
+  html,body { margin:0; min-height:100%; background:var(--bg); color:var(--ink); font:17px/1.45 var(--sans); }
+  body { min-height:100vh; min-height:100dvh; display:flex; flex-direction:column;
+         padding:max(14px, env(safe-area-inset-top)) 20px max(18px, env(safe-area-inset-bottom)); }
+  [hidden] { display:none !important; }
+  header { display:flex; align-items:center; gap:10px; min-height:36px; font-size:14px; color:var(--ink3); }
+  header .barrel { width:30px; height:30px; flex-shrink:0; }
+  header .sp { flex:1; }
+  header #who { max-width:55%; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--ink2); }
+  main { flex:1; display:flex; flex-direction:column; }
+  section { flex:1; display:flex; flex-direction:column; justify-content:center; gap:18px; padding:20px 0; }
+  section.center { align-items:center; text-align:center; }
+  h1 { margin:0 0 8px; font:700 44px/1 var(--cond); }
+  h2 { margin:0; font:700 34px/1.05 var(--cond); }
+  p { margin:0; color:var(--ink2); }
+  .small { font-size:14px; color:var(--ink3); }
+  form { display:flex; flex-direction:column; gap:16px; }
+  label { display:block; margin-bottom:6px; font-size:14px; color:var(--ink3); }
+  input { width:100%; min-height:56px; padding:0 16px; border:1px solid var(--line2); border-radius:12px; background:var(--surf); color:var(--ink); font:20px var(--sans); }
+  input:focus { outline:2px solid var(--blue2); outline-offset:1px; }
+  .btn { display:flex; align-items:center; justify-content:center; width:100%; min-height:60px; padding:0 20px; border:0; border-radius:14px;
+         background:var(--red); color:#fff; font:700 24px/1 var(--cond); letter-spacing:.02em; text-decoration:none; cursor:pointer; }
+  .btn.sec { background:var(--raise); border:1px solid var(--line); color:var(--ink); font:400 17px/1.2 var(--sans); }
+  .btn.gh { min-height:50px; background:transparent; color:var(--ink2); font:400 16px/1.2 var(--sans); }
+  .btn:disabled { opacity:.5; }
+  .msg { min-height:1.4em; font-size:15px; color:var(--amber); }
+  .msg:empty { display:none; }
+  .meter { width:100%; height:16px; border-radius:8px; background:var(--raise); overflow:hidden; }
+  .meter i { display:block; height:100%; width:0; border-radius:8px; background:var(--blue2); transition:width .1s linear; }
+  .card { width:100%; padding:16px; border:1px solid var(--line); border-radius:14px; background:var(--surf); text-align:left; }
+  .card p + p { margin-top:6px; }
+  .prizes { width:100%; margin:0; padding:0; list-style:none; text-align:left; }
+  .prizes li { display:flex; gap:12px; align-items:center; padding:9px 0; border-top:1px solid var(--line); font-size:16px; }
+  .prizes li b { width:26px; font:700 22px/1 var(--cond); color:var(--ink3); }
+  .me-barrel .barrel { width:120px; height:120px; }
+  .big { font:700 min(52vw, 280px)/.9 var(--cond); font-variant-numeric:tabular-nums; }
+  .place { font:700 min(30vw, 160px)/.9 var(--cond); font-variant-numeric:tabular-nums; }
+  .place small { display:block; margin-top:8px; font:400 18px/1.2 var(--sans); color:var(--ink2); }
+
+  /* Гонка: круг растёт с громкостью. Без микрофона круг — кнопка. */
+  .runtop { display:flex; justify-content:space-between; width:100%; font:700 26px/1 var(--cond); }
+  .runtop span:first-child { color:var(--ink2); }
+  .orb { position:relative; display:grid; place-items:center; width:min(80vw, 380px); aspect-ratio:1; margin:6px auto; padding:0; border:0; border-radius:50%;
+         background:var(--raise); color:#fff; cursor:pointer; touch-action:manipulation; user-select:none; -webkit-user-select:none; -webkit-touch-callout:none; }
+  .orb > span { position:absolute; inset:0; border-radius:50%; background:var(--red); transform:scale(.3); transition:transform .1s linear; }
+  .orb > b { position:relative; font:700 min(15vw, 66px)/1 var(--cond); letter-spacing:.03em; pointer-events:none; }
+  .orb.hit { transform:scale(.96); }
+  .dist { font:700 30px/1 var(--cond); }
+  .dist small { font:400 15px var(--sans); color:var(--ink3); }
+  .net { position:fixed; left:0; right:0; bottom:0; padding:10px 20px max(10px, env(safe-area-inset-bottom)); background:var(--amber); color:#1a1205; font-size:15px; text-align:center; }
+  @media (prefers-reduced-motion:reduce) { .orb > span, .meter i { transition:none; } }
+</style>
+</head>
+<body>
+<header><span id="logo"></span><span>Музлото · Гонка бочонков</span><span class="sp"></span><span id="who"></span></header>
+<main>
+  <!-- Вход: имя и стол -->
+  <section id="sJoin" hidden>
+    <div>
+      <h1>Гонка бочонков</h1>
+      <p>Кричи в телефон — и твой бочонок покатится на большом экране. Кто громче всех, тот выиграл приз.</p>
+    </div>
+    <form id="joinForm" novalidate>
+      <div><label for="name">Как тебя зовут</label>
+        <input id="name" maxlength="20" autocomplete="given-name" autocapitalize="words" enterkeyhint="next"></div>
+      <div><label for="table">Номер стола</label>
+        <input id="table" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="3" autocomplete="off" enterkeyhint="go"></div>
+      <div class="msg" id="joinMsg"></div>
+      <button class="btn">Дальше</button>
+    </form>
+  </section>
+
+  <!-- Микрофон -->
+  <section id="sMic" hidden>
+    <h2>Разреши микрофон</h2>
+    <p>По нему телефон считает, как громко ты кричишь. Звук никуда не отправляется и не записывается — на экран уходит только одно число: громкость.</p>
+    <div class="msg" id="micMsg"></div>
+    <button class="btn" id="btnMic" type="button">Разрешить микрофон</button>
+    <button class="btn gh" id="btnTap" type="button">Без микрофона — буду жать кнопку</button>
+  </section>
+
+  <!-- Вернулись на страницу: микрофон включается только нажатием -->
+  <section id="sBack" class="center" hidden>
+    <h2 id="backTitle">Ты в гонке</h2>
+    <p>Страница обновилась — включи микрофон ещё раз.</p>
+    <button class="btn" id="btnMicAgain" type="button">Включить микрофон</button>
+    <button class="btn gh" id="btnTapAgain" type="button">Без микрофона — буду жать кнопку</button>
+  </section>
+
+  <!-- Ждём старта -->
+  <section id="sWait" class="center" hidden>
+    <div class="me-barrel" id="wBarrel"></div>
+    <h2 id="wTitle">Ты в гонке, жди старта</h2>
+    <p id="wText">Смотри на большой экран. Когда ведущий нажмёт «Старт», здесь начнётся отсчёт.</p>
+    <div class="card" id="wMic" hidden>
+      <p>Проверь микрофон: крикни — полоска прыгнет.</p>
+      <div class="meter" style="margin-top:10px"><i id="wMeter"></i></div>
+    </div>
+    <button class="btn sec" id="wWake" type="button" hidden>Микрофон уснул — нажми, чтобы включить</button>
+    <div class="card" id="wTap" hidden>
+      <p id="wTapText">Едешь нажатиями: во время гонки жми большую кнопку как можно чаще.</p>
+      <button class="btn gh" id="btnTryMic" type="button" style="margin-top:4px">Попробовать микрофон</button>
+    </div>
+    <ul class="prizes" id="wPrizes"></ul>
+    <p class="small" id="wCount"></p>
+  </section>
+
+  <!-- Замер тишины -->
+  <section id="sCalib" class="center" hidden>
+    <h2>Тишина!</h2>
+    <p>Замеряем шум зала. Пару секунд не кричи.</p>
+    <div class="meter"><i id="cBar"></i></div>
+  </section>
+
+  <!-- 3-2-1 -->
+  <section id="sCount" class="center" hidden>
+    <div class="big" id="cNum">3</div>
+    <p id="cText">Готовься кричать</p>
+  </section>
+
+  <!-- Гонка -->
+  <section id="sRun" class="center" hidden>
+    <div class="runtop"><span id="rPlace"></span><span id="rTime"></span></div>
+    <button class="orb" id="orb" type="button"><span id="orbFill"></span><b id="orbWord">КРИЧИ!</b></button>
+    <button class="btn sec" id="rWake" type="button" hidden>Микрофон уснул — нажми, чтобы включить</button>
+    <div class="dist" id="rDist"></div>
+    <p id="rHint">Кричи в телефон — громче, ещё громче!</p>
+  </section>
+
+  <!-- Финиш: последние числа доезжают -->
+  <section id="sFin" class="center" hidden>
+    <h2>Финиш!</h2>
+    <p>Считаем места…</p>
+  </section>
+
+  <!-- После забега -->
+  <section id="sResult" class="center" hidden>
+    <div class="place" id="resPlace"></div>
+    <h2 id="resTitle"></h2>
+    <p id="resText"></p>
+  </section>
+
+  <!-- Финал, а гость в него не прошёл -->
+  <section id="sWatch" class="center" hidden>
+    <h2>Финал!</h2>
+    <p id="watchText"></p>
+  </section>
+
+  <!-- Итог -->
+  <section id="sEnd" class="center" hidden>
+    <div class="me-barrel" id="endBarrel"></div>
+    <h2 id="endTitle"></h2>
+    <p id="endText"></p>
+    <a class="btn" id="endTable" target="_blank" rel="noopener" hidden>Стол на следующее Музлото</a>
+    <p class="small">Спасибо за голос!</p>
+  </section>
+
+  <section id="sNone" class="center" hidden>
+    <h2>Такой гонки нет</h2>
+    <p>Проверь ссылку или наведи камеру на QR на экране ещё раз.</p>
+  </section>
+</main>
+<div class="net" id="net" hidden>Нет связи — пробуем снова</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const clamp = v => Math.max(0, Math.min(1, v));
+const setText = (id, t) => { const e = $(id); if (e.textContent !== t) e.textContent = t; };
+// Тот же бочонок лото, что на экране игры (blanks-watch.js).
+const barrel = n => `<svg class="barrel" viewBox="0 0 100 100" aria-hidden="true"><circle cx="50" cy="50" r="49" fill="#a8713a"/><circle cx="50" cy="49" r="46.5" fill="#e6bd88"/>
+  <path d="M9 34q40-13 82 0M5 52q44-9 90 2M9 68q42 11 81 2M22 83q28 6 55 0M24 16q26-7 53 1" fill="none" stroke="#cf9f65" stroke-width=".8"/>
+  <circle cx="50" cy="49" r="37" fill="#f1d3a8" stroke="#b5243a" stroke-width="3"/>
+  <text x="50" y="${String(n).length > 2 ? 62.5 : 64.5}" text-anchor="middle" font-size="${String(n).length > 2 ? 38 : 45}" font-weight="700" fill="#3a1a12" font-family="Sofia Sans Condensed,Arial Narrow,Arial">${esc(n)}</text></svg>`;
+$('logo').innerHTML = barrel('М');
+
+/* ---------- Кто я ----------
+   Имя, стол и пропуск в гонку (pid + token) лежат в браузере: обновил
+   страницу — остался в гонке. Ключ — по коду ведущего. */
+const code = (location.pathname.split('/')[2] || '').toLowerCase();
+const API = '/api/race/' + encodeURIComponent(code);
+const KEY = 'mb_race_' + code;
+let me = {};
+try { me = JSON.parse(localStorage.getItem(KEY) || '{}') || {}; } catch (e) {}
+const save = () => { try { localStorage.setItem(KEY, JSON.stringify(me)); } catch (e) {} };
+
+/* ---------- Связь с сервером ----------
+   Один запрос делает всё: отдаёт громкость и забирает состояние гонки.
+   Следующий уходит, только когда вернулся предыдущий, — на плохом
+   мобильном интернете запросы не копятся. Часы сервера: берём ответ с
+   самым коротким путём туда-обратно, у него меньше всего ошибка, — так
+   отсчёт 3-2-1 идёт у всех телефонов и на экране одновременно. */
+let st = null, off = 0, bestRtt = Infinity, netFails = 0, pumpTimer = 0;
+const srv = () => Date.now() + off;
+function clock(d, t0) {
+  const t1 = Date.now(), rtt = t1 - t0;
+  bestRtt += 25;                  // старый рекорд стареет: часы телефона могут уплыть
+  if (d && d.now && rtt <= bestRtt) { bestRtt = rtt; off = d.now - (t0 + t1) / 2; }
+}
+async function call(path, body) {
+  const ctl = new AbortController(), to = setTimeout(() => ctl.abort(), 6000);
+  try {
+    const r = await fetch(API + path, body
+      ? { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), cache: 'no-store', signal: ctl.signal }
+      : { cache: 'no-store', signal: ctl.signal });
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) throw Object.assign(new Error(d.error || 'Сервер не ответил'), { status: r.status, code: d.code });
+    return d;
+  } finally { clearTimeout(to); }
+}
+
+/* ---------- Микрофон ----------
+   Звук никуда не уходит: браузер раз в 100 мс берёт спектр и считает
+   громкость в полосе голоса (300–3400 Гц) — так гул басов из колонок
+   почти не мешает. Громкость — в децибелах над тишиной, замеренной на
+   этом же телефоне перед стартом: телефон в тихом углу и телефон у
+   колонки в равных условиях. Нужно перекричать свою тишину хотя бы на
+   FLOOR_DB, а всё, что громче FLOOR_DB + SPAN_DB, — уже единица, больше не
+   бывает. Шумоподавление и автоусиление выключены: иначе телефон сам
+   выравнивал бы громкость, и тихий крик не отличался бы от громкого. */
+const FLOOR_DB = 6, SPAN_DB = 24;
+// Тише этого тишина не бывает. Цифровой ноль (микрофон на миг отключился)
+// дал бы −∞, и от него любой шорох стал бы максимумом.
+const MIN_BASE_DB = -100;
+// Без микрофона едут нажатиями — это запасной путь, а не способ обойти
+// крикунов: потолок у нажатий 0,7 (около шести нажатий в секунду), у
+// голоса — единица. Иначе тот, кто молча жмёт, обгонял бы тех, кто кричит
+// с передышками.
+const TAP_FULL = 9, TAP_CAP = 0.7;
+const mic = { ctx: null, an: null, buf: null, lo: 1, hi: 1, on: false, hist: [], base: null, baseFor: 0, lv: 0, show: 0 };
+async function startMic() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!window.isSecureContext) throw Object.assign(new Error('insecure'), { name: 'Insecure' });
+  if (!Ctx || !navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) throw Object.assign(new Error('nomic'), { name: 'NotSupported' });
+  // Звук запускаем прямо в нажатии — иначе iPhone его не включит. Ждём
+  // запуска не дольше секунды: без нажатия браузер может не ответить вовсе,
+  // а «уснувший» звук гость разбудит кнопкой (wakeMic).
+  if (!mic.ctx) mic.ctx = new Ctx();
+  wakeAudio();
+  const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false, noiseSuppression: false, autoGainControl: false } });
+  await Promise.race([wakeAudio(), new Promise(r => setTimeout(r, 1000))]);
+  if (mic.stream) mic.stream.getTracks().forEach(t => t.stop());
+  mic.stream = stream;
+  const src = mic.ctx.createMediaStreamSource(stream), an = mic.ctx.createAnalyser(), mute = mic.ctx.createGain();
+  an.fftSize = 2048; an.smoothingTimeConstant = 0.3;
+  // В колонки ничего не идёт (громкость 0), но без выхода часть браузеров не считает спектр вовсе.
+  mute.gain.value = 0;
+  src.connect(an); an.connect(mute); mute.connect(mic.ctx.destination);
+  const hz = mic.ctx.sampleRate / an.fftSize;
+  Object.assign(mic, { an, buf: new Float32Array(an.frequencyBinCount), on: true, hist: [] });
+  mic.lo = Math.max(1, Math.round(300 / hz));
+  mic.hi = Math.min(mic.buf.length - 1, Math.round(3400 / hz));
+  stream.getAudioTracks().forEach(t => t.addEventListener('ended', () => { mic.on = false; }));
+}
+const wakeAudio = () => (mic.ctx && mic.ctx.state !== 'running' && mic.ctx.resume ? mic.ctx.resume().catch(() => {}) : Promise.resolve());
+// Микрофон выбран, но не слышит: звук «уснул» (звонок, другое приложение,
+// браузер не дал запустить) или микрофон отключили.
+const micAsleep = () => me.mode === 'mic' && (!mic.on || !mic.ctx || mic.ctx.state !== 'running');
+function bandDb() {
+  mic.an.getFloatFrequencyData(mic.buf);
+  let pow = 0;
+  for (let i = mic.lo; i <= mic.hi; i++) { const v = mic.buf[i]; if (v > -200) pow += Math.pow(10, v / 10); }
+  return 10 * Math.log10(pow / (mic.hi - mic.lo + 1) + 1e-20);
+}
+const pct = (arr, q) => { const s = arr.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(q * s.length))]; };
+// Тишина, от которой считаем громкость. В гонке — медиана замера перед
+// отсчётом (зал молчит по команде ведущего). Пропустили замер (телефон
+// спал) — тихие 20% последних секунд. До старта — для проверки микрофона.
+function baseline(t) {
+  const T = st && st.t;
+  if (T && t >= T.countAt) {
+    if (mic.baseFor !== T.runAt) {
+      const calm = mic.hist.filter(h => h.t >= T.calibAt + 300 && h.t < T.countAt).map(h => h.db);
+      const before = mic.hist.filter(h => h.t < T.runAt).map(h => h.db);
+      mic.base = Math.max(MIN_BASE_DB, calm.length >= 5 ? pct(calm, 0.5) : before.length ? pct(before, 0.2) : -90);
+      mic.baseFor = T.runAt;
+    }
+    return mic.base;
+  }
+  const recent = mic.hist.filter(h => t - h.t < 4000).map(h => h.db);
+  return Math.max(MIN_BASE_DB, recent.length ? pct(recent, 0.1) : -90);
+}
+
+/* ---------- Громкость: раз в 100 мс ----------
+   acc — сколько накричал за время гонки с прошлого запроса: средняя
+   громкость × миллисекунды. Считаем только внутри гонки по часам сервера. */
+const acc = { sum: 0, ms: 0 };
+let taps = [], lastTick = 0;
+function sample() {
+  const t = srv(), now = Date.now(), dt = lastTick ? Math.max(0, Math.min(250, now - lastTick)) : 100;
+  lastTick = now;
+  let lv = 0;
+  if (me.mode === 'mic' && mic.on && mic.an) {
+    const db = bandDb();
+    if (isFinite(db)) {
+      mic.hist.push({ t, db });
+      while (mic.hist.length && t - mic.hist[0].t > 8000) mic.hist.shift();
+      lv = clamp((db - baseline(t) - FLOOR_DB) / SPAN_DB);
+    }
+  } else if (me.mode === 'tap') {
+    taps = taps.filter(x => t - x < 1000);
+    lv = Math.min(TAP_CAP, taps.length / TAP_FULL);
+  }
+  mic.lv = lv;
+  mic.show = lv > mic.show ? lv : mic.show * 0.75 + lv * 0.25;     // на экране — без дрожи
+  if (phaseNow() === 'run' && st.me && st.me.racing) { acc.sum += lv * dt; acc.ms += dt; }
+}
+
+/* ---------- Запросы по кругу ---------- */
+let ui = null;          // экран, который гость заполняет сам: join, mic, back; null — по ходу гонки
+let waitHost = false;   // имя есть, а гонку ещё не открыли — войдём, как откроют
+let lastPhase = '';
+function phaseNow() {
+  if (!st || !st.open) return 'closed';
+  if (!st.t) return st.stage;
+  const t = srv(), T = st.t;
+  return t < T.countAt ? 'calib' : t < T.runAt ? 'count' : t < T.endAt ? 'run' : 'finish';
+}
+function nextDelay() {
+  const ph = phaseNow();
+  if (document.visibilityState === 'hidden') return 5000;
+  if (ph === 'run') return 300;
+  if (ph === 'calib' || ph === 'count' || ph === 'finish') return 500;
+  if (ph === 'closed') return 3000;
+  if (ph === 'lobby') return 1500;
+  return 2500;
+}
+let pumping = false, pumpAgain = false;
+async function pump() {
+  // Запрос уже в пути — следующий уйдёт сразу за ним, а не параллельно.
+  if (pumping) { pumpAgain = true; return; }
+  pumping = true;
+  clearTimeout(pumpTimer);
+  const t0 = Date.now();
+  let sent = null;
+  try {
+    let d;
+    if (me.pid && me.raceId) {
+      const body = { pid: me.pid, token: me.token, mode: me.mode, lv: +mic.show.toFixed(3) };
+      if (acc.ms) {
+        sent = { sum: acc.sum, ms: acc.ms };
+        Object.assign(body, { a: +(acc.sum / acc.ms).toFixed(3), ms: Math.round(acc.ms) });
+        acc.sum = acc.ms = 0;
+      }
+      d = await call('/ping', body);
+    } else d = await call('');
+    netFails = 0;
+    clock(d, t0);
+    await handle(d);
+  } catch (e) {
+    if (sent) { acc.sum += sent.sum; acc.ms += sent.ms; }          // не доехало — уйдёт со следующим
+    if (e.status === 404) { st = null; ui = 'none'; pumping = false; render(); return; }
+    netFails++;
+  }
+  pumping = false;
+  render();
+  pumpTimer = setTimeout(pump, pumpAgain ? 0 : nextDelay());
+  pumpAgain = false;
+}
+async function handle(d) {
+  st = d;
+  if (!d.open) return;
+  if (!me.pid) { if (waitHost) await join(); return; }
+  if (d.gone || me.raceId !== d.raceId) {
+    me.pid = null; me.raceId = null; save();
+    if (d.kicked) { ui = 'join'; $('joinMsg').textContent = 'Ведущий убрал тебя из гонки. Можно зайти с другим именем.'; return; }
+    // Ведущий начал новый вечер, а страница открыта — заходим сами, под тем же именем.
+    if (me.name && ui === null) await join();
+  }
+}
+async function join() {
+  try {
+    const d = await call('/join', { name: me.name, table: me.table, mode: me.mode });
+    Object.assign(me, { pid: d.pid, token: d.token, raceId: d.raceId });
+    save();
+    waitHost = false;
+    keepAwake();
+  } catch (e) {
+    if (e.code === 'not_open') { waitHost = true; return; }
+    waitHost = false; ui = 'join';
+    $('joinMsg').textContent = e.message;
+  }
+}
+
+/* ---------- Экраны ---------- */
+const SECTIONS = [...document.querySelectorAll('main > section')].map(s => s.id);
+function show(id) { SECTIONS.forEach(s => { const on = s === id; if ($(s).hidden === on) $(s).hidden = !on; }); }
+const left = ms => { const s = Math.max(0, Math.ceil(ms / 1000)); return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0'); };
+const meters = d => Math.round((d || 0) * 10) + ' м';      // единица громкости за секунду — десять метров
+function render() {
+  setText('who', me.name && (me.pid || waitHost) ? me.name + (me.table ? ' · стол ' + me.table : '') : '');
+  $('net').hidden = netFails < 2;
+  if (ui === 'none') return show('sNone');
+  if (ui === 'join') return show('sJoin');
+  if (ui === 'mic') return show('sMic');
+  if (ui === 'back') { setText('backTitle', `${me.name}, ты в гонке`); return show('sBack'); }
+  if (!st) return;
+  const ph = phaseNow(), my = st.me || {}, T = st.t;
+  if (ph === 'run' && lastPhase === 'count' && navigator.vibrate) navigator.vibrate(250);
+  lastPhase = ph;
+
+  if (!st.open || !me.pid || ph === 'lobby') {
+    if (!me.pid && !waitHost) return show('sJoin');
+    const open = st.open && me.pid;
+    setText('wTitle', open ? 'Ты в гонке, жди старта' : 'Ждём ведущего');
+    setText('wText', open ? 'Смотри на большой экран. Когда ведущий нажмёт «Старт», здесь начнётся отсчёт.'
+      : 'Гонка ещё не открыта. Держи страницу открытой — войдёшь сам, как только ведущий её начнёт.');
+    if (!$('wBarrel').innerHTML) $('wBarrel').innerHTML = barrel(me.table || (me.name || '?').charAt(0).toUpperCase());
+    $('wMic').hidden = me.mode !== 'mic' || micAsleep();
+    $('wWake').hidden = !micAsleep();
+    $('wTap').hidden = me.mode !== 'tap';
+    $('wMeter').style.width = (mic.show * 100).toFixed(1) + '%';
+    const prizes = (st.prizes || []).map((p, i) => p ? `<li><b>${i + 1}</b>${esc(p)}</li>` : '').join('');
+    if ($('wPrizes').dataset.v !== prizes) { $('wPrizes').innerHTML = prizes; $('wPrizes').dataset.v = prizes; }
+    setText('wCount', st.open ? `В гонке ${st.count} чел.` : '');
+    return show('sWait');
+  }
+  if (st.stage === 'final' && !my.racing) {
+    setText('watchText', `Сейчас кричат ${st.finalists} лучших. Поддержи их!` + (my.place ? ` Твоё место в забеге — ${my.place}-е.` : ''));
+    return show('sWatch');
+  }
+  if (ph === 'calib') {
+    $('cBar').style.width = (clamp((srv() - T.calibAt) / (T.countAt - T.calibAt)) * 100).toFixed(1) + '%';
+    return show('sCalib');
+  }
+  if (ph === 'count') {
+    setText('cNum', String(Math.max(1, Math.ceil((T.runAt - srv()) / 1000))));
+    setText('cText', st.stage === 'final' ? 'Финал! Готовься кричать' : 'Готовься кричать');
+    return show('sCount');
+  }
+  if (ph === 'run') {
+    setText('rPlace', my.place ? `${my.place}-й из ${my.of}` : '');
+    setText('rTime', left(T.endAt - srv()));
+    setText('orbWord', me.mode === 'tap' ? 'ЖМИ!' : 'КРИЧИ!');
+    setText('rHint', me.mode === 'tap' ? 'Жми на круг как можно чаще!' : 'Кричи в телефон — громче, ещё громче!');
+    $('orbFill').style.transform = `scale(${(0.3 + 0.7 * mic.show).toFixed(3)})`;
+    $('rWake').hidden = !micAsleep();
+    $('rDist').innerHTML = `${meters(my.d)} <small>укатил бочонок</small>`;
+    return show('sRun');
+  }
+  if (ph === 'finish') return show('sFin');
+  if (st.stage === 'heatDone') {
+    const res = `${my.place || '—'}<small>место из ${my.of} · ${meters(my.d)}</small>`;
+    if ($('resPlace').dataset.v !== res) { $('resPlace').innerHTML = res; $('resPlace').dataset.v = res; }
+    setText('resTitle', my.finalist ? 'Ты в финале!' : 'Хороший голос!');
+    setText('resText', my.finalist
+      ? `Жди старта финала: там кричат только ${st.finalists} лучших. Береги голос!`
+      : `В финал прошли ${st.finalists} лучших. Поддержи их и следи за экраном.`);
+    return show('sResult');
+  }
+  if (st.stage === 'podium') {
+    const pl = my.place;
+    const key = String(pl || '—');
+    if ($('endBarrel').dataset.v !== key) { $('endBarrel').innerHTML = barrel(key); $('endBarrel').dataset.v = key; }
+    setText('endTitle', !pl ? 'Гонка закончилась' : pl === 1 ? 'Первое место!' : pl <= 3 ? `${pl}-е место — пьедестал!` : `${pl}-е место из ${my.of}`);
+    setText('endText', my.prize ? `Твой приз — «${my.prize}». Подойди к ведущему и назови имя.`
+      : pl ? `Бочонок укатил на ${meters(my.d)}. В следующий раз — громче!` : '');
+    const a = $('endTable');
+    a.hidden = !st.tableUrl;
+    if (st.tableUrl && a.getAttribute('href') !== st.tableUrl) a.href = st.tableUrl;
+    return show('sEnd');
+  }
+}
+
+/* ---------- Кнопки ---------- */
+$('joinForm').onsubmit = e => {
+  e.preventDefault();
+  const name = $('name').value.replace(/\s+/g, ' ').trim();
+  if (!name) { $('joinMsg').textContent = 'Напиши имя — его покажут на экране'; return; }
+  me.name = name.slice(0, 20);
+  me.table = $('table').value.replace(/\D/g, '').slice(0, 3);
+  me.pid = null;
+  save();
+  $('joinMsg').textContent = '';
+  $('wBarrel').innerHTML = '';
+  // Микрофон уже работает (зашли заново после «убрали из гонки») — второй раз не спрашиваем.
+  if (me.mode && (me.mode === 'tap' || mic.on)) { ui = null; join().then(render); }
+  else ui = 'mic';
+  render();
+};
+function micError(e) {
+  if (e.name === 'Insecure') return 'Микрофон в браузере работает только по защищённой ссылке (https). Едешь нажатиями.';
+  if (e.name === 'NotAllowedError' || e.name === 'SecurityError') return 'Микрофон не разрешён — едешь нажатиями. Разрешить можно в настройках браузера, потом обнови страницу.';
+  if (e.name === 'NotFoundError') return 'Микрофон не найден — едешь нажатиями.';
+  return 'Микрофон не включился — едешь нажатиями.';
+}
+async function chooseMic(btn) {
+  btn.disabled = true;
+  try { await startMic(); me.mode = 'mic'; $('wTapText').textContent = 'Едешь нажатиями: во время гонки жми большую кнопку как можно чаще.'; }
+  catch (e) { me.mode = 'tap'; $('wTapText').textContent = micError(e); }
+  btn.disabled = false;
+  save();
+  ui = null;
+  if (!me.pid) await join();
+  render();
+  pump();
+}
+function chooseTap() {
+  me.mode = 'tap'; save(); ui = null;
+  (me.pid ? Promise.resolve() : join()).then(() => { render(); pump(); });
+}
+$('btnMic').onclick = () => chooseMic($('btnMic'));
+$('btnMicAgain').onclick = () => chooseMic($('btnMicAgain'));
+$('btnTryMic').onclick = () => chooseMic($('btnTryMic'));
+$('btnTap').onclick = chooseTap;
+// Разбудить микрофон: звук продолжить, а если сам микрофон отвалился — включить заново.
+const wakeMic = btn => (mic.on ? wakeAudio() : chooseMic(btn));
+$('wWake').onclick = () => wakeMic($('wWake'));
+$('rWake').onclick = () => wakeMic($('rWake'));
+$('btnTapAgain').onclick = chooseTap;
+// Без микрофона едут нажатиями по кругу. pointerdown, а не click: так
+// засчитывается каждое касание, даже очень частое.
+$('orb').addEventListener('pointerdown', e => {
+  if (me.mode !== 'tap' || phaseNow() !== 'run') return;
+  e.preventDefault();
+  taps.push(srv());
+  $('orb').classList.add('hit');
+  setTimeout(() => $('orb').classList.remove('hit'), 70);
+});
+$('orb').addEventListener('contextmenu', e => e.preventDefault());
+
+/* ---------- Экран не гаснет, звук не засыпает ---------- */
+let wake = null;
+async function keepAwake() {
+  try {
+    if (!wake && 'wakeLock' in navigator && document.visibilityState === 'visible') {
+      wake = await navigator.wakeLock.request('screen');
+      wake.addEventListener('release', () => { wake = null; });
+    }
+  } catch (e) { /* нет — значит нет */ }
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState !== 'visible') return;
+  if (me.pid) keepAwake();
+  wakeAudio();
+  pump();
+});
+// iPhone может приостановить звук (звонок, другое приложение) — любое касание его возвращает.
+document.addEventListener('touchend', wakeAudio, { passive: true });
+
+setInterval(() => { sample(); render(); }, 100);
+
+(async function init() {
+  if (!/^[a-z0-9]{4,10}$/.test(code)) { ui = 'none'; return render(); }
+  $('name').value = me.name || '';
+  $('table').value = me.table || '';
+  try { const t0 = Date.now(); const d = await call(''); clock(d, t0); st = d; }
+  catch (e) { if (e.status === 404) { ui = 'none'; return render(); } }
+  if (me.pid && st && st.open && me.raceId === st.raceId) {
+    // Тот же вечер, страницу просто обновили. Микрофон браузер включит
+    // только после нажатия — просим нажать.
+    ui = me.mode === 'mic' ? 'back' : null;
+    if (ui === null) keepAwake();
+  } else {
+    me.pid = null; save();
+    ui = 'join';
+  }
+  render();
+  pump();
+})();
+</script>
+</body>
+</html>
