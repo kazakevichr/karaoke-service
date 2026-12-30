@@ -1399,11 +1399,22 @@ app.get('/api/match-track', requireBank, async (req, res) => {
 });
 
 // Прокси для обложки: скачиваем на сервере, чтобы не упираться в CORS в браузере.
-// Разрешены обложки Spotify и Яндекс.Музыки.
+// Разрешены обложки Spotify и Яндекс.Музыки. Яндекс адрес картинок меняет:
+// было avatars.yandex.net, с конца 2026 — music-avatars.music.yandex.net.
+// Поэтому пропускаем оба старых адреса и всё внутри music.yandex.net, а отказ
+// пишем в журнал: следующий переезд будет видно сразу.
+const COVER_HOSTS = /^(i\.scdn\.co|avatars(\.mds)?\.yandex\.net|([a-z0-9-]+\.)*music\.yandex\.net)$/;
+function isCoverUrl(url) {
+  try {
+    const u = new URL(url);
+    return u.protocol === 'https:' && !u.port && !u.username && COVER_HOSTS.test(u.hostname);
+  } catch (e) { return false; }
+}
 app.get('/api/cover-proxy', requireBank, async (req, res) => {
   try {
-    const url = req.query.url || '';
-    if (!/^https:\/\/(i\.scdn\.co|avatars\.yandex\.net)\//.test(url)) {
+    const url = String(req.query.url || '');
+    if (!isCoverUrl(url)) {
+      console.warn('Обложка с незнакомого адреса, не загружена:', url.slice(0, 200));
       return res.status(400).json({ error: 'Некорректный URL обложки' });
     }
     const r = await fetch(url);
