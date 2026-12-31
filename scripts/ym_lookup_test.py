@@ -17,6 +17,19 @@ def track(artists, title, version='', album='', text=True):
               albums=[NS(title=album)], lyrics_info=NS(has_available_text_lyrics=text, has_available_sync_lyrics=False))
 
 
+class ParseLink(unittest.TestCase):
+    def test_links(self):
+        for url, want in {
+            'https://music.yandex.ru/playlists/ed.45a892cb-6784-4b6d-a5ec-bab9aaec9424?utm_source=web': ('playlist', 'ed.45a892cb-6784-4b6d-a5ec-bab9aaec9424'),
+            'https://music.yandex.ru/users/some.name@yandex.ru/playlists/3': ('user', 'some.name@yandex.ru', '3'),
+            'https://music.yandex.com/album/3952987/track/123': ('track', '123'),
+            'https://music.yandex.kz/album/3952987/': ('album', '3952987'),
+            'https://music.yandex.ru/artist/41075': None,
+            'https://example.com/playlists/1': None,
+        }.items():
+            self.assertEqual(ym.parse_link(url), want, url)
+
+
 class ParseLine(unittest.TestCase):
     def check(self, line, first_pair, hint='', order='any'):
         p = ym.parse_line(line)

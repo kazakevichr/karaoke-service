@@ -131,6 +131,10 @@ if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'ow
 if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'blanksCount')) {
   db.exec('ALTER TABLE saved_games ADD COLUMN blanksCount INTEGER NOT NULL DEFAULT 0');
 }
+// Текст записан программой на слух, и человек его ещё не проверил.
+if (!db.prepare('PRAGMA table_info(tracks)').all().some(c => c.name === 'draft')) {
+  db.exec('ALTER TABLE tracks ADD COLUMN draft INTEGER NOT NULL DEFAULT 0');
+}
 // Ведущий, которому администратор разрешил вести банк треков.
 if (!db.prepare('PRAGMA table_info(hosts)').all().some(c => c.name === 'canEditBank')) {
   db.exec('ALTER TABLE hosts ADD COLUMN canEditBank INTEGER NOT NULL DEFAULT 0');
@@ -721,7 +725,7 @@ async function rowToTrack(row, withMedia = true) {
     id: row.id, title: row.title, artist: row.artist, album: row.album,
     hook: row.hook, lyrics: row.lyrics,
     lines: JSON.parse(row.lines || '[]'),
-    syncPct: row.syncPct,
+    syncPct: row.syncPct, draft: !!row.draft,
     categories: JSON.parse(row.categories || '[]'),
     audioUrl: withMedia ? await s3Url(row.audioKey) : null,
     photoUrl: withMedia ? await s3Url(row.photoKey) : null,
@@ -773,15 +777,23 @@ app.put('/api/tracks/:id', requireBank, async (req, res) => {
     const b = req.body || {};
     const existing = db.prepare('SELECT * FROM tracks WHERE id = ?').get(id);
     const createdAt = existing ? existing.createdAt : (b.createdAt || Date.now());
+    // Чего в запросе нет, то не меняем: починка банка присылает только своё
+    // (синхрон, припев) и не затирает правки из другой вкладки.
+    if (existing) {
+      const saved = { ...existing, lines: JSON.parse(existing.lines || '[]'), categories: JSON.parse(existing.categories || '[]') };
+      ['title', 'artist', 'album', 'hook', 'lyrics', 'lines', 'syncPct', 'categories', 'draft']
+        .forEach(k => { if (b[k] === undefined) b[k] = saved[k]; });
+    }
     db.prepare(`
-      INSERT INTO tracks (id, title, artist, album, hook, lyrics, lines, syncPct, categories, audioKey, photoKey, audioType, createdAt)
-      VALUES (@id, @title, @artist, @album, @hook, @lyrics, @lines, @syncPct, @categories, @audioKey, @photoKey, @audioType, @createdAt)
+      INSERT INTO tracks (id, title, artist, album, hook, lyrics, lines, syncPct, draft, categories, audioKey, photoKey, audioType, createdAt)
+      VALUES (@id, @title, @artist, @album, @hook, @lyrics, @lines, @syncPct, @draft, @categories, @audioKey, @photoKey, @audioType, @createdAt)
       ON CONFLICT(id) DO UPDATE SET
         title=excluded.title, artist=excluded.artist, album=excluded.album, hook=excluded.hook,
-        lyrics=excluded.lyrics, lines=excluded.lines, syncPct=excluded.syncPct, categories=excluded.categories
+        lyrics=excluded.lyrics, lines=excluded.lines, syncPct=excluded.syncPct, draft=excluded.draft,
+        categories=excluded.categories
     `).run({
       id, title: b.title || '', artist: b.artist || '', album: b.album || '',
-      hook: +b.hook || 0, lyrics: b.lyrics || '',
+      hook: +b.hook || 0, lyrics: b.lyrics || '', draft: b.draft ? 1 : 0,
       lines: JSON.stringify(b.lines || []), syncPct: b.syncPct == null ? null : b.syncPct,
       categories: JSON.stringify(b.categories || []),
       audioKey: existing ? existing.audioKey : null, photoKey: existing ? existing.photoKey : null,
@@ -812,6 +824,40 @@ app.post('/api/tracks/:id/audio', requireBank, (req, res) => {
       res.json({ url: await s3Url(key) });
     } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
   });
+});
+
+/* Песня из Яндекс.Музыки — сразу в хранилище, минуя браузер: иначе каждый
+   файл шёл бы к ведущему и обратно, а из Таиланда это минута на песню. */
+app.post('/api/tracks/:id/audio-ym', requireBank, async (req, res) => {
+  const id = req.params.id, ym = String((req.body || {}).ym || '');
+  if (!/^\d+(:\d+)?$/.test(ym)) return res.status(400).json({ error: 'Некорректный id трека' });
+  const tmp = path.join(os.tmpdir(), `ym-${Date.now()}-${Math.random().toString(36).slice(2)}.mp3`);
+  try {
+    if (!s3Enabled) return res.status(500).json({ error: 'S3 не настроен на сервере (заданы не все переменные S3_*)' });
+    const existing = db.prepare('SELECT * FROM tracks WHERE id = ?').get(id);
+    if (!existing) return res.status(404).json({ error: 'Трек не найден — сначала сохраните метаданные' });
+    const got = await runYandexDownload(ym, tmp, 'download_id');
+    if (!got || !got.ok) return res.status(502).json({ error: (got && got.error) || 'Не удалось скачать из Яндекс.Музыки' });
+    const key = `audio/${id}.mp3`;
+    await s3Upload(key, await fsp.readFile(tmp), 'audio/mpeg');
+    if (existing.audioKey && existing.audioKey !== key) await s3Delete(existing.audioKey);
+    db.prepare('UPDATE tracks SET audioKey = ?, audioType = ? WHERE id = ?').run(key, 'audio/mpeg', id);
+    res.json({ url: await s3Url(key) });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+  finally { fsp.unlink(tmp).catch(() => {}); }
+});
+
+// Распознавание уже сохранённого трека: файл берём из хранилища сами.
+app.post('/api/tracks/:id/transcribe', requireBank, async (req, res) => {
+  try {
+    if (!s3Enabled) return res.status(500).json({ error: 'S3 не настроен на сервере' });
+    const row = db.prepare('SELECT audioKey FROM tracks WHERE id = ?').get(req.params.id);
+    if (!row || !row.audioKey) return res.status(404).json({ error: 'Аудио не найдено' });
+    const obj = await s3.send(new GetObjectCommand({ Bucket: process.env.S3_BUCKET, Key: row.audioKey }));
+    const buffer = Buffer.from(await obj.Body.transformToByteArray());
+    if (buffer.length > 25 * 1024 * 1024) return res.status(413).json({ error: 'Аудиофайл слишком большой для распознавания (лимит 25 МБ)' });
+    await transcribeHandler({ file: { buffer, originalname: path.basename(row.audioKey) }, body: req.body || {} }, res);
+  } catch (e) { console.error(e); if (!res.headersSent) res.status(500).json({ error: e.message }); }
 });
 
 app.post('/api/tracks/:id/photo', requireBank, (req, res) => {
@@ -1230,49 +1276,93 @@ function guessLanguage(text) {
   return words.length && en / words.length >= 0.08 ? 'en' : null;
 }
 
+async function openaiTranscribe(buffer, filename, fields) {
+  for (let attempt = 0; ; attempt++) {
+    const form = new FormData();
+    form.append('file', buffer, { filename });
+    Object.entries(fields).forEach(([k, v]) => [].concat(v).forEach(x => { if (x) form.append(k, x); }));
+    const r = await fetch('https://api.openai.com/v1/audio/transcriptions', {
+      method: 'POST', headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` }, body: form
+    });
+    if (r.ok) return r.json();
+    const text = await r.text();
+    // «Слишком часто» и сбои на их стороне проходят сами — пробуем ещё.
+    if (attempt < 2 && (r.status === 429 || r.status >= 500) && !/insufficient_quota/.test(text)) {
+      await new Promise(ok => setTimeout(ok, 3000 * (attempt + 1)));
+      continue;
+    }
+    console.error('OpenAI, распознавание:', text);
+    throw Object.assign(new Error('Ошибка распознавания: ' + text.slice(0, 300)), { status: r.status });
+  }
+}
+/* Слова со временем. Текст песни идёт подсказкой — заметно снижает выдумки
+   модели; язык тоже берём по нему: раньше всегда стоял русский, и английские
+   песни распознавались как русская тарабарщина. */
+async function whisperWords(buffer, filename, hint, language) {
+  const d = await openaiTranscribe(buffer, filename, {
+    model: 'whisper-1', response_format: 'verbose_json', temperature: '0', prompt: hint, language,
+    'timestamp_granularities[]': ['word', 'segment'],
+  });
+  // Куски, где модель сама сомневается, что там речь, — выдумки на проигрыше.
+  const silent = (d.segments || []).filter(x => x.no_speech_prob > 0.6 && x.avg_logprob < -1);
+  const words = (d.words || []).map(w => ({ word: w.word, start: w.start, end: w.end }))
+    .filter(w => !silent.some(x => w.start >= x.start && w.end <= x.end));
+  return { words, duration: d.duration };
+}
+/* Трудные песни — по кускам в 40 секунд, каждому подсказываем его часть
+   текста. Целиком модель на долгом проигрыше сбивается и дальше повторяет одно
+   и то же; здесь ошибка остаётся внутри куска. */
+async function whisperByParts(buffer, filename, lyrics, language) {
+  const dir = await fsp.mkdtemp(path.join(os.tmpdir(), 'parts-'));
+  try {
+    const src = path.join(dir, 'src' + (path.extname(filename) || '.mp3'));
+    await fsp.writeFile(src, buffer);
+    await new Promise((ok, fail) => {
+      const p = spawn('ffmpeg', ['-loglevel', 'error', '-i', src, '-vn', '-ac', '1', '-ar', '16000', '-b:a', '64k',
+        '-f', 'segment', '-segment_time', '40', '-reset_timestamps', '1',
+        '-segment_list', path.join(dir, 'list.csv'), '-segment_list_type', 'csv', path.join(dir, 'p%03d.mp3')]);
+      let err = ''; p.stderr.on('data', d => { err += d; });
+      p.on('error', fail); p.on('close', code => (code ? fail(new Error('ffmpeg: ' + err.slice(0, 200))) : ok()));
+    });
+    const parts = (await fsp.readFile(path.join(dir, 'list.csv'), 'utf8')).trim().split('\n')
+      .map(l => l.split(',')).map(([file, start, end]) => ({ file, start: +start, end: +end })).filter(p => p.end - p.start > 1);
+    const text = lyrics.split(/\s+/).filter(Boolean), duration = parts.length ? parts[parts.length - 1].end : 0;
+    await runWithLimit(parts, 3, async p => {
+      const middle = Math.round(text.length * (p.start + p.end) / 2 / duration);
+      const from = Math.max(0, Math.min(middle - 35, text.length - 70));
+      p.words = (await whisperWords(await fsp.readFile(path.join(dir, p.file)), p.file, text.slice(from, from + 70).join(' '), language)).words;
+    });
+    return { duration, words: parts.flatMap(p => p.words.map(w => ({ word: w.word, start: w.start + p.start, end: w.end + p.start }))) };
+  } finally { fsp.rm(dir, { recursive: true, force: true }).catch(() => {}); }
+}
+/* Что поётся, без времени и без подсказки слов — чтобы сверить чужой текст или
+   записать черновик. whisper-1 без подсказки пение почти не слышит (13 слов из
+   трёх минут «Пяти минут»), поэтому здесь другая модель. */
+const LISTEN_MODEL = process.env.LISTEN_MODEL || 'gpt-transcribe';
+async function listen(buffer, filename, title) {
+  const prompt = /[а-яё]/i.test(title)
+    ? `Запись песни: ${title}. Запиши все слова песни подряд, вместе с повторами припева.`
+    : `Recording of a song: ${title}. Write down all the sung words in the original language, including repeated choruses.`;
+  const d = await openaiTranscribe(buffer, filename, { model: LISTEN_MODEL, response_format: 'json', prompt });
+  return { text: String(d.text || '').trim() };
+}
+
+/* mode: '' — слова со временем, целиком; parts — то же по кускам;
+   listen — только что поётся. */
 async function transcribeHandler(req, res) {
   try {
     if (!req.file) return res.status(400).json({ error: 'Файл не получен' });
     if (!process.env.OPENAI_API_KEY) {
       return res.status(500).json({ error: 'OPENAI_API_KEY не задан в переменных окружения' });
     }
-
-    // Текст песни используется как подсказка — заметно снижает выдумки модели
-    const hint = (req.body.lyricsHint || '').slice(0, 800);
-
-    const form = new FormData();
-    form.append('file', req.file.buffer, { filename: req.file.originalname });
-    form.append('model', 'whisper-1');
-    form.append('response_format', 'verbose_json');
-    form.append('timestamp_granularities[]', 'word');
-    // Язык — по тексту песни. Раньше всегда стоял русский, и английские
-    // песни распознавались как русская тарабарщина: синхрон 0%.
-    // languageFrom — текст, по которому только узнаём язык: когда проверяем,
-    // тот ли это текст, подсказывать его слова модели нельзя, иначе она их
-    // и «услышит».
-    const language = guessLanguage(hint || req.body.languageFrom);
-    if (language) form.append('language', language);
-    form.append('temperature', '0');
-    if (hint) form.append('prompt', hint);
-
-    const response = await fetch('https://api.openai.com/v1/audio/transcriptions', {
-      method: 'POST',
-      headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}` },
-      body: form
-    });
-
-    if (!response.ok) {
-      const errText = await response.text();
-      console.error('Whisper API error:', errText);
-      return res.status(response.status).json({ error: 'Ошибка распознавания: ' + errText });
-    }
-
-    const data = await response.json();
-    const words = (data.words || []).map(w => ({ word: w.word, start: w.start, end: w.end }));
-    res.json({ words, duration: data.duration });
+    const { buffer, originalname } = req.file, body = req.body || {};
+    const lyrics = String(body.lyrics || body.lyricsHint || '').slice(0, 12000);
+    if (body.mode === 'listen') return res.json(await listen(buffer, originalname, String(body.title || '').slice(0, 200)));
+    if (body.mode === 'parts') return res.json(await whisperByParts(buffer, originalname, lyrics, guessLanguage(lyrics)));
+    res.json(await whisperWords(buffer, originalname, lyrics.slice(0, 800), guessLanguage(lyrics)));
   } catch (e) {
     console.error(e);
-    res.status(500).json({ error: e.message });
+    res.status(e.status || 500).json({ error: e.message });
   }
 }
 
@@ -1728,6 +1818,43 @@ app.get('/api/lyrics', requireBank, async (req, res) => {
 
   res.status(404).json({ error: 'Текст не найден' });
 });
+
+// Ссылка на плейлист, альбом или песню Яндекс.Музыки -> список записей.
+app.get('/api/playlist', requireBank, async (req, res) => {
+  const url = String(req.query.url || '').trim().slice(0, 500);
+  try {
+    const r = await runYandexScript('playlist', url);
+    if (!r.tracks) return res.status(400).json({ error: r.error || 'не открывается' });
+    res.json(r);
+  } catch (e) { console.error(e); res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + e.message }); }
+});
+
+app.get('/api/track-year', requireBank, async (req, res) => {
+  const one = name => String(req.query[name] || '').trim().slice(0, 300);
+  if (!one('artist') || !one('title')) return res.json({ year: null });
+  const [catalog, known] = await Promise.all([
+    runYandexScript('year', one('artist'), one('title')).then(r => r.year || null, () => null),
+    askYear(one('artist'), one('title')).catch(e => { console.warn('Год песни, OpenAI:', e.message); return null; }),
+  ]);
+  // Каталог ошибается только в одну сторону: у ABBA стоит год переиздания.
+  // Поэтому верим тому году, что раньше.
+  const years = [catalog, known].filter(Boolean);
+  res.json({ year: years.length ? Math.min(...years) : null, catalog, known });
+});
+async function askYear(artist, title) {
+  if (!process.env.OPENAI_API_KEY) return null;
+  const r = await fetch('https://api.openai.com/v1/responses', {
+    method: 'POST', timeout: 40000,
+    headers: { Authorization: `Bearer ${process.env.OPENAI_API_KEY}`, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ model: process.env.YEAR_MODEL || 'gpt-5.6-luna',
+      input: `В каком году впервые вышла песня «${title}» в исполнении «${artist}»? Если это перепевка, нужен год именно этой версии. Ответь одним числом. Не уверен — ответь 0.` })
+  });
+  if (!r.ok) throw new Error(`${r.status} ${(await r.text()).slice(0, 200)}`);
+  const d = await r.json();
+  const text = (d.output || []).filter(o => o.type === 'message').flatMap(o => o.content || []).map(c => c.text || '').join(' ');
+  const year = +(text.match(/\b(19[3-9]\d|20\d\d)\b/) || [])[1];
+  return year && year <= new Date().getFullYear() ? year : null;
+}
 
 /* Текст для массовой загрузки: свой у выбранной записи (own) или, если его
    нет, тексты других записей той же песни (variants). Которая из них про

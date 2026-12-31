@@ -13,6 +13,8 @@
     python3 ym_lookup.py lyrics "<исполнитель>" "<название>"
     python3 ym_lookup.py lyrics_id "<id трека>"
     python3 ym_lookup.py song_lyrics "<id трека>" "<исполнитель>" "<название>" ["<строка списка>"]
+    python3 ym_lookup.py playlist "<ссылка на плейлист, альбом или трек>"
+    python3 ym_lookup.py year "<исполнитель>" "<название>"
     python3 ym_lookup.py download "<текстовый запрос>" "<путь .mp3>"
     python3 ym_lookup.py download_id "<id трека>" "<путь .mp3>"
 
@@ -602,6 +604,60 @@ def do_song_lyrics(track_id, artist, title, line=''):
     return {'variants': variants}
 
 
+def parse_link(url):
+    """Ссылка Яндекс.Музыки -> ('track', id) | ('album', id) | ('user', логин,
+    номер) | ('playlist', код). Не она — None."""
+    m = re.match(r'https?://music\.yandex\.[a-z.]+/([^?#]*)', (url or '').strip(), flags=re.I)
+    path = urllib.parse.unquote(m.group(1)) if m else ''
+    for kind, pattern in (('track', r'(?:album/\d+/)?track/(\d+)'), ('album', r'album/(\d+)'),
+                          ('user', r'users/([^/]+)/playlists/(\d+)'), ('playlist', r'playlists/([\w.-]+)')):
+        found = re.match(pattern + r'/?$', path)
+        if found:
+            return (kind, *found.groups())
+    return None
+
+
+def do_playlist(url):
+    link = parse_link(url)
+    if not link:
+        return {'error': 'не похоже на ссылку Яндекс.Музыки на плейлист, альбом или песню'}
+    client = make_client()
+    kind, title = link[0], ''
+    try:
+        if kind == 'track':
+            tracks = client.tracks([link[1]])
+        elif kind == 'album':
+            album = client.albums_with_tracks(link[1])
+            title, tracks = album.title, [t for volume in (album.volumes or []) for t in volume]
+        else:
+            p = client.users_playlists(link[2], link[1]) if kind == 'user' else client.playlist(link[1])
+            p = p[0] if isinstance(p, list) else p
+            title, short = p.title, p.tracks or []
+            tracks = [t.track for t in short if t.track]
+            missing = [t.track_id for t in short if not t.track]
+            if missing:
+                tracks += client.tracks(missing)
+    except Exception as e:
+        sys.stderr.write(f'{e}\n')
+        return {'error': 'не открывается — проверьте, что плейлист открыт для всех'}
+    tracks = [t for t in tracks if t and t.available is not False]
+    if not tracks:
+        return {'error': 'там нет песен, которые можно скачать'}
+    return {'title': title or '', 'tracks': [track_meta(t) for t in tracks]}
+
+
+def do_year(artist, title):
+    """Год песни — самый ранний среди её записей у этого исполнителя: старые
+    песни перевыпускают в сборниках, и год одной записи бывает поздним."""
+    client = make_client()
+    years = []
+    for t in search_tracks(client, f'{artist} {title}'.strip()):
+        if title_level(title, t) == 3 and artist_level(artist, [a.name for a in (t.artists or []) if a.name]) == 2:
+            for album in t.albums or []:
+                years += [y for y in (getattr(album, 'original_release_year', None), album.year) if y and y > 1930]
+    return {'year': min(years) if years else None}
+
+
 def do_download_track(t, out_path):
     try:
         # Яндекс сам отдаёт готовый mp3 нужного битрейта — перекодировать не нужно.
@@ -661,6 +717,10 @@ def main():
             out = {'lyrics': fetch_lyrics(args[1])}
         elif mode == 'song_lyrics':
             out = do_song_lyrics(*(args[1:5] + [''] * 4)[:4])
+        elif mode == 'playlist':
+            out = do_playlist(args[1])
+        elif mode == 'year':
+            out = do_year(args[1], args[2] if len(args) > 2 else '')
         elif mode == 'download':
             out = do_download(args[1], args[2]) if len(args) > 2 else {'error': 'Нужен путь для сохранения'}
         elif mode == 'download_id':
