@@ -19,7 +19,7 @@ const {
 const { getSignedUrl } = require('@aws-sdk/s3-request-presigner');
 const { buildTrackListText } = require('./lib/tracklist');
 const { streamBlanksPdf, MAX_PLAYERS, FONT_FILES } = require('./lib/blanks-pdf');
-const { MENU } = require('./lib/blanks-core');
+const { MENU, roundPool } = require('./lib/blanks-core');
 const mountRace = require('./lib/race');
 
 const app = express();
@@ -1039,39 +1039,40 @@ const MY_GAME = "(owner = @me OR instr(sharedTo, '|' || @me || '|') > 0)";
 const ownGame = (req, id) => db.prepare(`SELECT * FROM saved_games WHERE id = @id AND ${MY_GAME}`).get({ id, me: req.user.owner });
 const sharedList = s => String(s || '').split('|').filter(Boolean);
 
+function snapshotRounds(rounds) {
+  // Раунды без единого расставленного трека в снимок не берём — игре
+  // от них всё равно никакой пользы, только пустая вкладка.
+  const nonEmptyRounds = rounds.filter(r => r.map && Object.values(r.map).some(Boolean));
+  if (!nonEmptyRounds.length) return null;
+
+  const trackIds = new Set();
+  nonEmptyRounds.forEach(r => Object.values(r.map || {}).forEach(id => { if (id) trackIds.add(id); }));
+
+  const tracks = {};
+  trackIds.forEach(id => {
+    const row = db.prepare('SELECT * FROM tracks WHERE id = ?').get(id);
+    if (row) {
+      tracks[id] = {
+        id: row.id, title: row.title, artist: row.artist, album: row.album, hook: row.hook,
+        lyrics: row.lyrics, lines: JSON.parse(row.lines || '[]'), syncPct: row.syncPct, cues: JSON.parse(row.cues || '{}'),
+        audioKey: row.audioKey, audioType: row.audioType, photoKey: row.photoKey,
+      };
+    }
+  });
+  return { rounds: nonEmptyRounds.map(r => ({ category: r.category || '', size: +r.size || 0, map: r.map || {} })), tracks };
+}
+
 app.post('/api/saved-games', requirePlayer, (req, res) => {
   try {
     const { name, rounds } = req.body || {};
     if (!name || !name.trim()) return res.status(400).json({ error: 'Укажите название игры' });
     if (!Array.isArray(rounds)) return res.status(400).json({ error: 'Нет данных раундов' });
 
-    // Раунды без единого расставленного трека в снимок не берём — игре
-    // от них всё равно никакой пользы, только пустая вкладка.
-    const nonEmptyRounds = rounds.filter(r => r.map && Object.values(r.map).some(Boolean));
-    if (!nonEmptyRounds.length) {
+    const data = snapshotRounds(rounds);
+    if (!data) {
       return res.status(400).json({ error: 'Нечего сохранять — сначала расставьте треки хотя бы в одном раунде («Разыграть раунд»)' });
     }
-
-    const trackIds = new Set();
-    nonEmptyRounds.forEach(r => Object.values(r.map || {}).forEach(id => { if (id) trackIds.add(id); }));
-
-    const tracksSnapshot = {};
-    trackIds.forEach(id => {
-      const row = db.prepare('SELECT * FROM tracks WHERE id = ?').get(id);
-      if (row) {
-        tracksSnapshot[id] = {
-          id: row.id, title: row.title, artist: row.artist, album: row.album, hook: row.hook,
-          lyrics: row.lyrics, lines: JSON.parse(row.lines || '[]'), syncPct: row.syncPct, cues: JSON.parse(row.cues || '{}'),
-          audioKey: row.audioKey, audioType: row.audioType, photoKey: row.photoKey,
-        };
-      }
-    });
-
     const id = 'g' + Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
-    const data = {
-      rounds: nonEmptyRounds.map(r => ({ category: r.category || '', size: +r.size || 0, map: r.map || {} })),
-      tracks: tracksSnapshot,
-    };
     const createdAt = Date.now();
     db.prepare('INSERT INTO saved_games (id, name, createdAt, data, owner) VALUES (?, ?, ?, ?, ?)')
       .run(id, name.trim(), createdAt, JSON.stringify(data), req.user.owner);
@@ -1099,7 +1100,7 @@ app.get('/api/saved-games', requirePlayer, (req, res) => {
 
 /* Раскладка сохранённой игры — чтобы вернуть её в раунды и продолжить
    правку. Снимок в базе при этом не меняется: исправленную раскладку
-   сохраняют заново, отдельной игрой. */
+   сохраняют под тем же названием (/rounds ниже) или отдельной игрой. */
 app.get('/api/saved-games/:id', requirePlayer, (req, res) => {
   try {
     const row = ownGame(req, req.params.id);
@@ -1167,6 +1168,25 @@ app.put('/api/saved-games/:id/refresh', requirePlayer, (req, res) => {
     }
     if (changed) db.prepare('UPDATE saved_games SET data = ? WHERE id = ?').run(JSON.stringify(data), row.id);
     res.json({ changed });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+/* Заменить песни в уже сохранённой игре: номер игры прежний, поэтому бланки
+   раундов, где песни не менялись, остаются верными, и игра не пропадает у
+   ведущего, которому её передали. Возвращаем раунды, которые надо перепечатать. */
+app.put('/api/saved-games/:id/rounds', requirePlayer, (req, res) => {
+  try {
+    const row = ownGame(req, req.params.id);
+    if (!row || row.owner !== req.user.owner) return res.status(404).json({ error: 'Игра не найдена' });
+    if (!Array.isArray((req.body || {}).rounds)) return res.status(400).json({ error: 'Нет данных раундов' });
+    const data = snapshotRounds(req.body.rounds);
+    if (!data) return res.status(400).json({ error: 'В раундах нет ни одной песни' });
+    const old = JSON.parse(row.data).rounds || [];
+    const reprint = [];
+    for (let i = 0; i < Math.max(old.length, data.rounds.length); i++) {
+      if (roundPool(old[i]).join() !== roundPool(data.rounds[i]).join()) reprint.push(i + 1);
+    }
+    db.prepare('UPDATE saved_games SET data = ? WHERE id = ?').run(JSON.stringify(data), row.id);
+    res.json({ ok: true, reprint, blanksCount: row.blanksCount });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 /* Передать игру ведущему: она появляется в его «Сохранённых играх», дальше он
@@ -2183,9 +2203,9 @@ app.get('/api/fetch-audio', requireBank, async (req, res) => {
   }
 });
 
-/* Гонка бочонков: экран ведущего — в игре, телефоны гостей — /r/<код>,
+/* Гонка бочонков: экран ведущего — вкладка /gonka, телефоны гостей — /r/<код>,
    без входа. Всё устройство — в lib/race.js. */
-mountRace(app, { db, requirePlayer, MENU });
+mountRace(app, { db, requirePlayer });
 
 /* ==========================================================================
    Страницы. Игра и настройка раунда — только после входа (администратор
@@ -2204,6 +2224,10 @@ function playerPage(file) {
   };
 }
 app.get('/', playerPage('game.html'));
+// Прямая ссылка на сохранённую игру: та же страница, сразу открыт список игр
+// и нужная — первой, чтобы ведущему осталось нажать «Сохранить на этот компьютер».
+app.get('/igra/:id', playerPage('game.html'));
+app.get('/gonka', playerPage('gonka.html'));
 app.get('/setup', playerPage('setup.html'));
 app.get('/bank', (req, res) => {
   const u = currentUser(req);

@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Гонка бочонков — конкурс голосом</title>
+<link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/game.css">
+</head>
+<body>
+<!-- Конкурс голосом отдельной вкладкой: игра идёт своим чередом (хоть без
+     интернета), а этой вкладке интернет нужен. Экран — race-host.js, телефоны
+     гостей — /r/<код>, сервер — lib/race.js. -->
+<script src="/shared.js"></script>
+<script src="/blanks-core.js"></script>
+<script src="/blanks-watch.js"></script>
+<script src="/vendor/qrcode.js"></script>
+<script src="/race-host.js"></script>
+<script>
+// Игра открыта в соседней вкладке этого же браузера — на старте просим её
+// поставить песню на паузу: колонки не должны перекрикивать гостей.
+const game = 'BroadcastChannel' in window ? new BroadcastChannel('muzbingo') : null;
+MBRace.create({ page: true, pauseMusic: () => { if (game) game.postMessage('pause'); } }).open();
+</script>
+</body>
+</html>

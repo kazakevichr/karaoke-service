@@ -18,7 +18,7 @@
     <button class="gh" id="btnUndo">Отменить песню</button>
     <div class="sp"></div>
     <span class="status" id="gStatus"></span>
-    <button class="sec" id="btnRace" title="Конкурс голосом: гости кричат в телефоны, бочонки катятся">Гонка</button>
+    <button class="sec" id="btnRace" title="Конкурс голосом: гости кричат в телефоны, бочонки катятся. Откроется отдельной вкладкой">Гонка</button>
     <button class="sec" id="btnCrazy">Crazy-меню</button>
     <button class="sec" id="btnWatch">Все бланки</button>
     <div class="more" id="more">
@@ -156,8 +156,6 @@
 <script src="/blanks-core.js"></script>
 <script src="/blanks-watch.js"></script>
 <script src="/crazy-menu.js"></script>
-<script src="/vendor/qrcode.js"></script>
-<script src="/race-host.js"></script>
 <script>
 /* ========== Данные с сервера ========== */
 let bank = [];
@@ -570,17 +568,10 @@ $('btnCrazy').onclick = crazy.open;
 const barrel = MBWatch.barrel;
 $('btnWatch').onclick = () => { watch.openBoard(); loadDecks().catch(e=>console.error(e)); };
 /* ========== ГОНКА БОЧОНКОВ ==========
-   Конкурс голосом для первого блока: экран — race-host.js, телефоны гостей —
-   /r/<код>, сервер — lib/race.js. На старте песня встаёт на паузу: колонки
-   не должны перекрикивать гостей. */
-const race = MBRace.create({
-  pauseMusic: () => audio.pause(),
-  setBlanksQr: url => {
-    settings.blanksDesign = Object.assign({}, settings.blanksDesign || {}, { qrUrl: url });
-    apiSaveSettings(settings);
-  },
-});
-$('btnRace').onclick = race.open;
+   Конкурс голосом идёт отдельной вкладкой (/gonka). На старте она просит
+   поставить песню на паузу: колонки не должны перекрикивать гостей. */
+$('btnRace').onclick = () => window.open('/gonka', 'mb_gonka');
+if('BroadcastChannel' in window) new BroadcastChannel('muzbingo').onmessage = e => { if(e.data==='pause') audio.pause(); };
 
 /* ========== СОХРАНЁННЫЕ ИГРЫ ========== */
 async function apiListSavedGames(){ const r=await fetch('/api/saved-games'); if(!r.ok) return []; return r.json(); }
@@ -610,7 +601,7 @@ async function saveGameToComputer(id, statusEl, btnEl){
     });
     statusEl.innerHTML = res.failed
       ? `<span class="warn">Сохранена, но ${res.failed} файл(ов) не скачались — нажмите «Сохранить» ещё раз, докачаются только они.</span>`
-      : 'Сохранена на этом компьютере. Играть без интернета — «Ещё», «Играть без интернета».';
+      : 'Сохранена на этом компьютере. <a href="/offline">Играть без интернета</a>';
   }catch(e){
     statusEl.textContent = 'Не получилось: '+e.message;
   }finally{
@@ -621,11 +612,22 @@ $('btnSaveGame').onclick = async () => {
   const name = prompt('Название игры (например: «День рождения Маши»)');
   if(!name || !name.trim()) return;
   try{
+    const same=(await apiListSavedGames()).find(g=>!g.given && g.name.trim()===name.trim());
+    if(same){
+      if(!confirm(`Игра «${same.name}» уже есть. Заменить в ней песни на те, что сейчас в раундах?`)) return say('gStatus','Не сохранено. Чтобы сохранить отдельно, дайте другое название');
+      const r=await fetch(`/api/saved-games/${encodeURIComponent(same.id)}/rounds`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ rounds:settings.rounds }) });
+      const d=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.error||'Не удалось сохранить игру');
+      loadDecks().catch(e=>console.error(e));
+      return say('gStatus', `Игра «${same.name}» обновлена.`+(d.reprint.length && d.blanksCount ? ` Перепечатайте бланки: раунд ${d.reprint.join(', ')}` : ' Бланки прежние'));
+    }
     await apiSaveGame(name.trim());
     say('gStatus', `Игра «${name.trim()}» сохранена — она в разделе «Сохранённые игры»`);
   }catch(e){ say('gStatus', e.message, true); }
 };
 let isAdmin=false;
+// Пришли по прямой ссылке /igra/<id> — эта игра в списке первая.
+const linkedGame=(location.pathname.match(/^\/igra\/(\w+)$/)||[])[1]||'';
 async function renderSavedGames(){
   const box=$('savedGamesList'); box.innerHTML='<div class="hint">Загрузка…</div>';
   let list=[];
@@ -638,15 +640,17 @@ async function renderSavedGames(){
     box.innerHTML='<div class="hint">Пока нет ни одной сохранённой игры. Нажмите «Сохранить игру».</div>';
     return;
   }
+  if(linkedGame && !list.some(g=>g.id===linkedGame)) box.innerHTML='<div class="warn">Игры по этой ссылке у вас нет: её забрали или удалили.</div>';
+  list.sort((a,b)=>(b.id===linkedGame)-(a.id===linkedGame));
   list.forEach(g=>{
-    const row=document.createElement('div'); row.className='sg-row';
+    const row=document.createElement('div'); row.className='sg-row'+(g.id===linkedGame?' linked':'');
     row.innerHTML=`<div class="tt">${escapeHtml(g.name)}<small>${new Date(g.createdAt).toLocaleString('ru')} · ${g.roundsCount} раунд(ов) · ${g.trackCount} треков${g.given?' · передал администратор':''}</small>
         <small data-shared style="display:block"></small>
         <small data-dl-status style="display:block">${onComputer.has(g.id)?'Сохранена на этом компьютере':''}</small></div>
       <button class="sec" data-edit title="Вернуть раскладку этой игры в раунды, чтобы поправить и сохранить заново">Открыть для правки</button>
       <button class="sec" data-list title="Блок, номер, название, исполнитель + проверка на повторы">Список треков</button>
       ${g.given?'':'<button class="sec" data-refresh title="Взять из банка исправленные припевы, слова и распевки. Песни, номера и бланки не меняются">Обновить места</button>'}
-      <button class="sec" data-dl>Сохранить на этот компьютер</button>
+      <button class="${g.id===linkedGame?'':'sec'}" data-dl>Сохранить на этот компьютер</button>
       ${hosts.length?`<select data-share title="Игра появится у ведущего в «Сохранённых играх»"><option value="">Передать ведущему…</option>${hosts.map(h=>`<option value="${escapeHtml(h.id)}">${escapeHtml(h.name)}</option>`).join('')}</select>`:''}
       <button class="gh" data-del>${g.given?'Убрать':'Удалить'}</button>`;
     if(hosts.length) shareControl(row, g, hosts);
@@ -699,7 +703,7 @@ function shareControl(row, g, hosts){
 }
 /* Сохранённая игра — неизменный снимок. Чтобы её поправить, раскладку
    возвращают в раунды: дальше как обычно — «Настройка раундов», правка, и
-   «Сохранить игру» уже исправленной (старую можно удалить). */
+   «Сохранить игру» под тем же названием. */
 async function loadSavedGameIntoRounds(g){
   const hasWork = settings.rounds.some(r=>Object.values(r.map||{}).some(Boolean));
   if(hasWork && !confirm(`Текущая расстановка раундов заменится раскладкой игры «${g.name}», отметки сыгранного сбросятся. Сама сохранённая игра не изменится. Продолжить?`)) return;
@@ -717,7 +721,7 @@ async function loadSavedGameIntoRounds(g){
     // после сохранения перечитываем банк, чтобы новые треки играли.
     await flushSettings();
     try{ bank=await apiGetTracks(); renderGrid(); }catch(e){ console.error(e); }
-    say('gStatus', `Игра «${g.name}» в раундах — поправьте в «Настройка раундов» и нажмите «Сохранить игру»`);
+    say('gStatus', `Игра «${g.name}» в раундах — поправьте в «Настройка раундов» и сохраните под тем же названием`);
   }catch(e){ say('savedGamesStatus', 'Не получилось: '+e.message); }
 }
 $('btnSavedGames').onclick=()=>{ $('savedGamesView').classList.add('on'); renderSavedGames(); };
@@ -727,6 +731,7 @@ $('btnSavedGamesClose').onclick=()=>$('savedGamesView').classList.remove('on');
 if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 apiMe().then(me=>{
   isAdmin = me.role==='admin';
+  if(linkedGame) $('btnSavedGames').onclick();
   if(me.role==='host') $('whoAmI').textContent = `${me.name} · доступ до ${me.accessUntilText}`;
 });
 (async function init(){

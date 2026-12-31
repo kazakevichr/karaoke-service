@@ -72,7 +72,7 @@
     <button class="gh" id="btnUndo">Отменить песню</button>
     <div class="sp"></div>
     <span class="status" id="gStatus"></span>
-    <button class="sec" id="btnRace" title="Конкурс голосом. На время гонки нужен интернет">Гонка</button>
+    <button class="sec" id="btnRace" title="Конкурс голосом. Откроется отдельной вкладкой, на время гонки нужен интернет">Гонка</button>
     <button class="sec" id="btnCrazy">Crazy-меню</button>
     <button class="sec" id="btnWatch">Все бланки</button>
     <div class="more" id="more">
@@ -676,21 +676,13 @@ function startGame(GAME){
   $('btnCrazy').onclick = () => crazy.open();
 
   /* ========== ГОНКА БОЧОНКОВ ==========
-     Единственное, чему нужен интернет: телефоны гостей шлют громкость на
-     сервер. Хватает раздачи с телефона на время конкурса, песни при этом
-     играют с этого компьютера, как и играли. */
-  let race = null;
-  $('btnRace').onclick = async () => {
-    const noNet = 'Для гонки нужен интернет: раздайте его с телефона и нажмите «Гонка» ещё раз';
-    if(!navigator.onLine) return say('gStatus', noNet, true);
-    try{ if(!race) await Promise.all(['/vendor/qrcode.js', '/race-host.js'].map(loadScript)); }
-    catch(e){ return say('gStatus', noNet, true); }
-    race = race || MBRace.create({
-      pauseMusic: () => audio.pause(),
-      setBlanksQr: url => { try { localStorage.setItem(designKey, JSON.stringify(Object.assign(blanksDesign(), { qrUrl: url }))); } catch(e) {} },
-    });
-    race.open();
-  };
+     Идёт отдельной вкладкой (/gonka) и единственная требует интернет:
+     телефоны гостей шлют громкость на сервер. Хватает раздачи с телефона на
+     время конкурса, песни при этом играют с этого компьютера. На старте
+     вкладка просит поставить песню на паузу. */
+  $('btnRace').onclick = () => navigator.onLine ? window.open('/gonka', 'mb_gonka')
+    : say('gStatus', 'Для гонки нужен интернет: раздайте его с телефона и нажмите «Гонка» ещё раз', true);
+  if('BroadcastChannel' in window) new BroadcastChannel('muzbingo').onmessage = e => { if(e.data==='pause') audio.pause(); };
 
   function updateBlanksInfo(){
     const players = Math.max(1, Math.min(300, +$('bnCount').value || 1));

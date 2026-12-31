@@ -1,5 +1,6 @@
 /* ==========================================================================
-   Гонка бочонков — экран ведущего (кнопка «Гонка» на странице игры).
+   Гонка бочонков — экран ведущего: отдельная вкладка /gonka (gonka.html),
+   её же открывает кнопка «Гонка» в игре.
 
    Сервер и правила — lib/race.js, телефон гостя — race.html. Здесь — то,
    что видит зал на проекторе:
@@ -11,10 +12,11 @@
    перезагружается. Отсчёт и таймер идут по часам сервера, поэтому цифры на
    экране и на телефонах меняются одновременно.
 
-   o — связь со страницей игры:
-     pauseMusic()      — поставить песню на паузу: колонки не должны
-                         перекрикивать гостей;
-     setBlanksQr(url)  — поставить ссылку гонки в QR на бланках.
+   o — связь со страницей:
+     pauseMusic()  — поставить песню на паузу: колонки не должны
+                     перекрикивать гостей;
+     page          — гонка занимает всю вкладку: сворачивать её некуда,
+                     вместо «Свернуть» — «Во весь экран».
    ========================================================================== */
 const MBRace = (function () {
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -57,6 +59,7 @@ const MBRace = (function () {
     let lastBig = '', confetti = null;
     const srv = () => Date.now() + off;
     const url = () => (info ? location.origin + '/r/' + info.code : '');
+    const hideBtn = o.page ? '<button class="gh" data-act="full">Во весь экран</button>' : '<button class="gh" data-act="hide">Свернуть</button>';
 
     async function api(path, method, body) {
       const r = await fetch('/api/race/host' + path, {
@@ -84,7 +87,7 @@ const MBRace = (function () {
         loop();
       } catch (e) {
         screen = '';
-        root.innerHTML = `<div class="rc-wait">Не получилось открыть гонку: ${esc(e.message)}<br><br><button class="sec" data-act="hide">Закрыть</button></div>`;
+        root.innerHTML = `<div class="rc-wait">Не получилось открыть гонку: ${esc(e.message)}<br><br>${o.page ? '<button data-act="retry">Попробовать ещё раз</button>' : '<button class="sec" data-act="hide">Закрыть</button>'}</div>`;
       }
     }
     function hide() {
@@ -128,7 +131,7 @@ const MBRace = (function () {
       note = ''; noteErr = false;
       if (screen === 'closed') {
         root.innerHTML = `<div class="rc-wait">Гонка закрыта. Телефоны гостей ждут, пока её откроют снова.<br><br>
-          <button data-act="reopen">Открыть гонку</button> <button class="gh" data-act="hide">Свернуть</button></div>`;
+          <button data-act="reopen">Открыть гонку</button> ${hideBtn}</div>`;
         return;
       }
       if (screen === 'lobby') {
@@ -145,7 +148,7 @@ const MBRace = (function () {
               <div class="rc-cloud" data-cloud></div>
               <div class="rc-more" data-more></div>
             </div>
-          </div>${bar('<button class="gh" data-act="settings">Настройки</button><button class="gh" data-act="hide">Свернуть</button><button data-act="start">Старт</button>')}`;
+          </div>${bar('<button class="gh" data-act="settings">Настройки</button>' + hideBtn + '<button data-act="start">Старт</button>')}`;
         return;
       }
       if (screen === 'run') {
@@ -158,7 +161,7 @@ const MBRace = (function () {
               <div class="rc-meter"><span>Громкость зала</span><div class="rc-seg" data-seg>${'<i></i>'.repeat(SEG)}</div><small data-loud></small></div>
             </div>
             <div class="rc-big" data-big></div>
-          </div>${bar('<button class="gh" data-act="again" title="Остановить и вернуться к сбору">Остановить</button><button class="gh" data-act="hide">Свернуть</button>')}`;
+          </div>${bar('<button class="gh" data-act="again" title="Остановить и вернуться к сбору">Остановить</button>' + hideBtn)}`;
         return;
       }
       if (screen === 'done') {
@@ -174,7 +177,7 @@ const MBRace = (function () {
           <h2>Победители гонки</h2>
           <div class="rc-steps" data-steps></div>
           <ol class="rc-rest" data-rest></ol>
-        </div>${bar('<button class="gh" data-act="settings">Настройки</button><button class="gh" data-act="hide">Свернуть</button><button data-act="again">Ещё раз</button>')}`;
+        </div>${bar('<button class="gh" data-act="settings">Настройки</button>' + hideBtn + '<button data-act="again">Ещё раз</button>')}`;
     }
 
     function fill() {
@@ -375,6 +378,8 @@ const MBRace = (function () {
     async function act(name, el) {
       try {
         if (name === 'hide') return hide();
+        if (name === 'retry') return open();
+        if (name === 'full') return document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen();
         if (name === 'settings') return openSettings();
         if (name === 'reopen') { accept(await api('/open', 'POST')); return; }
         if (name === 'start') {
@@ -413,7 +418,7 @@ const MBRace = (function () {
       const menu = (typeof MBBlanks !== 'undefined' ? MBBlanks.MENU : []).map(m => `<option value="${esc(m.name)}">`).join('');
       set.innerHTML = `<div class="sheet">
           <header><h3>Настройки гонки</h3><button class="gh" data-sclose>Закрыть</button></header>
-          <p>Призы по умолчанию — услуги crazy-меню бесплатно. Можно вписать своё или оставить место пустым.</p>
+          <p>Что впишете, то зал увидит на экране, а победитель — на телефоне. Пусто — приз вручаете сами, без подписи.</p>
           ${[0, 1, 2].map(i => `<label class="f">${i + 1}-е место<input data-prize="${i}" list="rcMenu" maxlength="60" value="${esc((s.prizes || [])[i] || '')}"></label>`).join('')}
           <datalist id="rcMenu">${menu}</datalist>
           <label class="f">Ссылка на кнопке «Стол на следующее Музлото» — гости видят её после финиша
@@ -428,8 +433,8 @@ const MBRace = (function () {
           <hr>
           <h4>Ссылка гонки</h4>
           <div class="rc-url">${esc(url())}</div>
-          <p>Постоянная: QR на экране ведёт сюда же. Её можно напечатать на бланках вместо ссылки в оформлении бланка.</p>
-          <div class="rc-row"><button class="sec" data-sblanks>Напечатать на бланках</button></div>
+          <p>Постоянная: QR на экране ведёт сюда же. Чтобы напечатать её на бланках, скопируйте и вставьте в игре: «Бланки для участников» → «Оформление» → ссылка для QR-кода.</p>
+          <div class="rc-row"><button class="sec" data-scopy>Скопировать ссылку</button></div>
           <div class="rc-msg" data-bmsg></div>
           <hr>
           <p>Новый вечер — список игроков с нуля. Закрыть гонку — QR перестанет пускать в гонку, пока её не откроют снова.</p>
@@ -452,9 +457,9 @@ const MBRace = (function () {
           info.settings = r.settings;
           smsg('Сохранено');
           if (snap) { snap.settings = r.settings; fill(); }
-        } else if ('sblanks' in d) {
-          if (o.setBlanksQr) o.setBlanksQr(url());
-          smsg('Ссылка гонки стоит в QR бланков. Проверьте в «Бланки для участников» → «Оформление».', false, '[data-bmsg]');
+        } else if ('scopy' in d) {
+          await navigator.clipboard.writeText(url());
+          smsg('Скопировано', false, '[data-bmsg]');
         } else if ('sclear' in d) {
           if (!confirm('Очистить список игроков? Телефоны, где страница гонки открыта, войдут заново сами.')) return;
           accept(await api('/clear', 'POST'));
@@ -472,7 +477,7 @@ const MBRace = (function () {
     document.addEventListener('keydown', e => {
       if (e.code !== 'Escape' || !root.classList.contains('on')) return;
       e.stopImmediatePropagation();
-      if (set.classList.contains('on')) set.classList.remove('on'); else hide();
+      if (set.classList.contains('on')) set.classList.remove('on'); else if (!o.page) hide();
     }, true);
     window.addEventListener('resize', () => { if (screen === 'run') fill(); });
 

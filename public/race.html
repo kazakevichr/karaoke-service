@@ -473,6 +473,7 @@ function render() {
     if ($('endBarrel').dataset.v !== key) { $('endBarrel').innerHTML = barrel(key); $('endBarrel').dataset.v = key; }
     setText('endTitle', !pl ? 'Гонка закончилась' : pl === 1 ? 'Первое место!' : pl <= 3 ? `${pl}-е место — пьедестал!` : `${pl}-е место из ${my.of}`);
     setText('endText', my.prize ? `Твой приз — «${my.prize}». Подойди к ведущему и назови имя.`
+      : pl === 1 ? `Бочонок укатил на ${meters(my.d)}. Подойди к ведущему и назови имя.`
       : pl ? `Бочонок укатил на ${meters(my.d)}. В следующий раз — громче!` : '');
     const a = $('endTable');
     a.hidden = !st.tableUrl;
