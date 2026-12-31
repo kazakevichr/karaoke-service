@@ -235,10 +235,10 @@ def has_lyrics(t):
 
 
 def track_score(t, pos, artist, level_a, level_t, query_lower):
-    # Готовый текст — плюс, но небольшой. Без исполнителя порядок Яндекса (то
-    # есть известность) важнее: иначе вместо Кадышевой «Ой, мороз, мороз»
-    # споёт «Бахыт Компот», у которого текст есть, а у неё нет.
-    score = 100 - pos + level_t * 15 + (has_lyrics(t) and (12 if artist else 5))
+    # Без исполнителя решает порядок Яндекса, то есть известность; готовый
+    # текст — плюс только между соседями по выдаче. Иначе вместо Кадышевой
+    # «Ой, мороз, мороз» споёт «Бахыт Компот»: у него текст есть, у неё нет.
+    score = 100 - pos + level_t * 15 + (has_lyrics(t) and (12 if artist else 1.5))
     # Исполнитель — главный на треке, а не «при участии»: «DAVA feat.
     # Руки Вверх» — уже другая запись.
     names = [a.name for a in (t.artists or []) if a.name]
@@ -509,7 +509,7 @@ def do_line(raw):
         artist = re.sub(r'^(?:группа|гр\.|певица|певец)\s+', '', artist, flags=re.I)
         typed, status = {'artist': artist, 'title': typed_title}, 'exact'
     elif not has_artist:
-        found = [(track_score(t, pos, '', 0, title_level(title, t), q) + (5 if from_source(t) else 0), t)
+        found = [(track_score(t, pos, '', 0, title_level(title, t), q) + (1 if from_source(t) else 0), t)
                  for pos, t in enumerate(pool)
                  if title_level(title, t) >= 2 and not is_cover(t, q) and not is_variant(t, q)]
         if found:
@@ -524,7 +524,7 @@ def do_line(raw):
         names = [a.name for a in (t.artists or []) if a.name]
         near, title = max((title_similarity(tt, t) * 60 + (15 if title_level(tt, t) == 3 else 0)
                            + (artist_level(a, names) * 15 if a else 0), tt) for a, tt in p['pairs'])
-        near += (40 if from_source(t) else 0) + (10 if has_lyrics(t) else 0) - (30 if is_variant(t, q) else 0)
+        near += (40 if from_source(t) else 0) + (2 if has_lyrics(t) else 0) - (30 if is_variant(t, q) else 0)
         return near - pos * 0.5, title
 
     def own(t):  # перезапись самого исполнителя — не чужой кавер

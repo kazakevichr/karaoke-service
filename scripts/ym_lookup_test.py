@@ -87,7 +87,8 @@ class Compare(unittest.TestCase):
 
     def test_famous_beats_lyrics(self):
         known = ym.track_score(track(['Надежда Кадышева'], 'Ой, мороз, мороз', text=False), 0, '', 0, 3, '')
-        punk = ym.track_score(track(['Бахыт Компот'], 'Ой, мороз, мороз'), 8, '', 0, 3, '')
+        # На сервере, с ключом Яндекса, он в выдаче четвёртый.
+        punk = ym.track_score(track(['Бахыт Компот'], 'Ой, мороз, мороз'), 3, '', 0, 3, '')
         self.assertGreater(known, punk)
 
 
