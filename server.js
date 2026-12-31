@@ -1151,6 +1151,24 @@ function shareGame(row, owner, on) {
   if (on) list.push(owner);
   db.prepare('UPDATE saved_games SET sharedTo = ? WHERE id = ?').run(list.length ? `|${list.join('|')}|` : '', row.id);
 }
+/* Припев, слова и распевку поправили в банке уже после сохранения игры —
+   забираем их в снимок. Песни и номера не трогаем: от них зависят бланки. */
+app.put('/api/saved-games/:id/refresh', requirePlayer, (req, res) => {
+  try {
+    const row = ownGame(req, req.params.id);
+    if (!row || row.owner !== req.user.owner) return res.status(404).json({ error: 'Игра не найдена' });
+    const data = JSON.parse(row.data);
+    let changed = 0;
+    for (const [id, t] of Object.entries(data.tracks || {})) {
+      const b = db.prepare('SELECT hook, lyrics, lines, syncPct, cues FROM tracks WHERE id = ?').get(id);
+      if (!b) continue;                                             // песню из банка удалили — в игре она остаётся
+      const fresh = { hook: b.hook, lyrics: b.lyrics, lines: JSON.parse(b.lines || '[]'), syncPct: b.syncPct, cues: JSON.parse(b.cues || '{}') };
+      if (Object.entries(fresh).some(([k, v]) => JSON.stringify(v) !== JSON.stringify(t[k]))) { Object.assign(t, fresh); changed++; }
+    }
+    if (changed) db.prepare('UPDATE saved_games SET data = ? WHERE id = ?').run(JSON.stringify(data), row.id);
+    res.json({ changed });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
 /* Передать игру ведущему: она появляется в его «Сохранённых играх», дальше он
    сам сохраняет её на свой компьютер. */
 app.put('/api/saved-games/:id/share', requireAdmin, (req, res) => {

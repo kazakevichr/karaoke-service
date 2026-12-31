@@ -5,7 +5,7 @@ const near = (a, b, d = 0.3) => assert.ok(Math.abs(a - b) <= d, `${a} вмест
 const line = (text, times) => { const w = text.split(' ').map((x, i) => ({ w: x, start: times[i][0], end: times[i][1] })); return { text, words: w, start: w[0].start, end: w[w.length - 1].end }; };
 const even = (text, from, to) => { const n = text.split(' ').length, d = (to - from) / n; return line(text, Array.from({ length: n }, (_, i) => [from + d * i, from + d * (i + 1)])); };
 
-// Распевка — только пение без слов.
+// Строка без слов: «на-на-на».
 ['на-на-на-на', 'О-о-о', 'ооооооо', 'La la la la', 'Ra-ra, ah-ah-ah', 'Эй-эй-эй'].forEach(s => assert.ok(C.isVocalLine({ text: s }), s));
 ['Да', 'Кто она такая', 'Я и ты', 'ты да я да мы', 'Do you know', 'Come on come on'].forEach(s => assert.ok(!C.isVocalLine({ text: s }), s));
 
@@ -39,16 +39,26 @@ near(C.tidyLines([even('первая строка песни', 5, 7), line('и �
 // Ровная разметка не меняется.
 { const L = [even('раз два три', 3, 6), even('ещё одна строка', 6, 9)]; assert.deepStrictEqual(C.tidyLines(L).map(l => [l.start, l.end]), [[3, 6], [6, 9]]); }
 
-// Места: распевка раньше слов, ручная отметка главнее, плохой разметке не верим.
+// Места: слова — после «на-на-на», ручная отметка главнее, плохой разметке не верим.
 {
   const lines = [even('на на на на', 4, 7), even('первые слова песни', 12, 14)];
   const c = C.trackCues({ lines, syncPct: 100, hook: 40 });
-  assert.deepStrictEqual(c, { hook: 40, words: 11.5, vocal: 3.5, start: 0 });
+  assert.deepStrictEqual(c, { hook: 40, words: 11.5, vocal: null, start: 0 });
   assert.strictEqual(C.trackCues({ lines, syncPct: 100, cues: { words: 9 } }).words, 9);
   assert.strictEqual(C.trackCues({ lines, syncPct: 10 }).words, null);
-  assert.strictEqual(C.startAt(c, 'vocal'), 3.5);
-  assert.strictEqual(C.startAt({ ...c, vocal: null }, 'vocal'), 11.5);
+  assert.strictEqual(C.startAt({ ...c, vocal: 33 }, 'vocal'), 33);
+  assert.strictEqual(C.startAt(c, 'vocal'), 40);
   assert.strictEqual(C.startAt({ ...c, hook: null }, 'hook'), 0);
+}
+// Распевка: строки перед припевом, не ближе 6 секунд и не через проигрыш.
+{
+  const lines = [even('куплет первая строка', 10, 13), even('куплет вторая строка', 20, 23), even('подводка первая строка', 32, 35), even('подводка вторая строка', 36, 39), even('это уже припев', 40, 43)];
+  const v = (hook, L = lines) => C.trackCues({ lines: L, syncPct: 100, hook }).vocal;
+  assert.strictEqual(v(39.7), 31.5);
+  assert.strictEqual(v(10), null);                                  // песня начинается с припева
+  assert.strictEqual(v(70, lines.slice(0, 2)), null);               // до припева длинный проигрыш
+  assert.strictEqual(v(39.7, [lines[1], lines[3], lines[4]]), 19.5);
+  assert.strictEqual(C.trackCues({ lines, syncPct: 100, hook: 39.7, cues: { vocal: 20 } }).vocal, 20);
 }
 // Пропуск между строками: каждое слово у своей строки.
 {

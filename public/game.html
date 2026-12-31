@@ -645,6 +645,7 @@ async function renderSavedGames(){
         <small data-dl-status style="display:block">${onComputer.has(g.id)?'Сохранена на этом компьютере':''}</small></div>
       <button class="sec" data-edit title="Вернуть раскладку этой игры в раунды, чтобы поправить и сохранить заново">Открыть для правки</button>
       <button class="sec" data-list title="Блок, номер, название, исполнитель + проверка на повторы">Список треков</button>
+      ${g.given?'':'<button class="sec" data-refresh title="Взять из банка исправленные припевы, слова и распевки. Песни, номера и бланки не меняются">Обновить места</button>'}
       <button class="sec" data-dl>Сохранить на этот компьютер</button>
       ${hosts.length?`<select data-share title="Игра появится у ведущего в «Сохранённых играх»"><option value="">Передать ведущему…</option>${hosts.map(h=>`<option value="${escapeHtml(h.id)}">${escapeHtml(h.name)}</option>`).join('')}</select>`:''}
       <button class="gh" data-del>${g.given?'Убрать':'Удалить'}</button>`;
@@ -655,6 +656,16 @@ async function renderSavedGames(){
     // браузере. Кнопка «скачать .txt файлом» живёт в модалке бланков.
     row.querySelector('[data-list]').onclick=()=>openTrackList(g.id);
     row.querySelector('[data-edit]').onclick=()=>loadSavedGameIntoRounds(g);
+    const fresh=row.querySelector('[data-refresh]');
+    if(fresh) fresh.onclick=async()=>{
+      fresh.disabled=true; dlStatus.textContent='Обновляю…';
+      try{
+        const r=await fetch(`/api/saved-games/${encodeURIComponent(g.id)}/refresh`, { method:'PUT' }), d=await r.json();
+        if(!r.ok) throw new Error(d.error);
+        dlStatus.textContent=d.changed ? `Обновлено песен: ${d.changed}. Бланки те же.${onComputer.has(g.id)?' Сохраните игру на компьютер ещё раз.':''}` : 'Всё уже как в банке';
+      }catch(e){ dlStatus.textContent='Не обновилось: '+(e.message||'нет связи'); }
+      fresh.disabled=false;
+    };
     row.querySelector('[data-del]').onclick=async()=>{
       const printed = decks.some(d=>d.id===g.id) ? ' По ней напечатаны бланки — программа перестанет следить, кто выигрывает.' : '';
       if(g.given ? !confirm(`Убрать игру «${g.name}» из вашего списка? Вернуть её сможет администратор.`) : !confirm(`Удалить сохранённую игру «${g.name}»?${printed} На компьютерах, где она уже сохранена для игры без интернета, она останется — убрать её оттуда можно на странице «Без интернета».`)) return;

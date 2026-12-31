@@ -1,7 +1,7 @@
 /* С какого места включать песню: припев, слова, распевка, начало.
    Общий для игры, банка и страницы без интернета (в кэше сервис-воркера).
 
-   «Слова» и «распевка» (пение без слов: «о-о-о», «на-на-на») находятся по
+   Распевка — строки, которые подводят к припеву. Она и «слова» находятся по
    разметке караоке сами. Ошиблись или слов нет — место отмечают руками в
    банке, оно хранится в track.cues и главнее найденного. */
 (function(root){
@@ -11,6 +11,17 @@
   const LABEL=/^[\[{][^\]}]*[\]}]$|^producers?\b|^(?:куплет|припев|verse|chorus|intro)\s*\d*:?$/i;   // «[Verse 1]», «Припев:» — не поётся
   const plain=s=>String(s||'').toLowerCase().replace(/[^a-zа-яё]+/gi,' ').trim();
   const lineText=l=>l.text||(l.words||[]).map(w=>w.w).join(' ');
+
+  /* Подводка к припеву: ближайшая строка перед ним, с которой до припева хотя бы
+     6 секунд. Дальше 20 — это уже проигрыш, а не подводка. */
+  const LEAD_MIN=6, LEAD_MAX=20;
+  function leadIn(L, hook){
+    if(!(hook>0)) return null;
+    let i=L.findIndex(l=>l.start>=hook-1); if(i<0) i=L.length;
+    let best=null;
+    for(i--;i>=0;i--){ const d=hook-L[i].start; if(d>LEAD_MAX) break; best=L[i]; if(d>=LEAD_MIN) break; }
+    return best;
+  }
 
   /* Строка из одних распевов: «на-на-на», «oh oh oh». Одинокое «а» или «да» —
      ещё слово, поэтому нужно хотя бы три слога. */
@@ -111,12 +122,12 @@
     return {
       hook:+t.hook>0 ? +t.hook : null,
       words:+own.words>0 ? +own.words : at(L.find(l=>!isVocalLine(l))),
-      vocal:+own.vocal>0 ? +own.vocal : at(L.find(isVocalLine)),
+      vocal:+own.vocal>0 ? +own.vocal : at(leadIn(L, +t.hook)),
       start:0,
     };
   }
   /* Нужного места в песне нет — берём ближайшее по смыслу. */
-  const INSTEAD={ hook:['hook'], words:['words'], vocal:['vocal','words'], start:[] };
+  const INSTEAD={ hook:['hook'], words:['words'], vocal:['vocal','hook'], start:[] };
   function startAt(cues, from){
     const k=(INSTEAD[from]||INSTEAD.hook).find(k=>cues[k]!=null);
     return k ? cues[k] : 0;
@@ -161,6 +172,6 @@
     return known;
   }
 
-  const api={ tidyLines, dropStray, trackCues, startAt, isVocalLine, spread, lead, squeeze, cueButtons };
+  const api={ leadIn, tidyLines, dropStray, trackCues, startAt, isVocalLine, spread, lead, squeeze, cueButtons };
   if(typeof module!=='undefined' && module.exports) module.exports=api; else root.Cues=api;
 })(typeof window!=='undefined'?window:this);
