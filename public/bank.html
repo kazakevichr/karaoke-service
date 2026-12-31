@@ -1068,7 +1068,7 @@ async function fillTrack(row, track, found, fresh){
   Object.assign(track, { lyrics, lines:linesRes, syncPct, draft:!!draft, hook:syncPct>=SYNC_OK ? findHook(linesRes) : 0 });
   const c=await decade; if(c && !track.categories.includes(c)) track.categories.push(c);
   const saved=await apiSaveTrackMeta(track);
-  if(photoBlob) await apiUploadPhoto(id, photoBlob).catch(()=>{});
+  if(photoBlob) saved.photoUrl=await apiUploadPhoto(id, photoBlob).catch(()=>saved.photoUrl);
   row.id=id;
   bank=[saved, ...bank.filter(t=>t.id!==id)];                       // весь банк перечитаем при закрытии окна
   setRow(row,'ok', `${artist?artist+' — ':''}${title}`+(c?` · ${c}`:'')
