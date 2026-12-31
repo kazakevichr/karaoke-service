@@ -137,8 +137,9 @@ input[type=number] { width:96px; } select { cursor:pointer; }
 .row { display:flex; gap:14px; flex-wrap:wrap; margin-bottom:16px; align-items:flex-end; }
 .full { width:100%; }
 .hint { font-size:14px; color:var(--ink3); line-height:1.5; }
-.sg-row { display:flex; align-items:center; gap:10px; padding:14px 0; border-top:1px solid var(--line); }
-.sg-row .tt { flex:1; font-weight:500; }
+.sg-row { display:flex; flex-wrap:wrap; align-items:center; gap:10px; padding:14px 0; border-top:1px solid var(--line); }
+.sg-row .tt { flex:1 1 260px; font-weight:500; }
+.sg-row select { width:auto; }
 .sg-row .tt small { display:block; margin-top:2px; font-size:13px; font-weight:400; color:var(--ink3); }
 
 /* ==========================================================================

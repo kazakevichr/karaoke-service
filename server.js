@@ -131,6 +131,10 @@ if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'ow
 if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'blanksCount')) {
   db.exec('ALTER TABLE saved_games ADD COLUMN blanksCount INTEGER NOT NULL DEFAULT 0');
 }
+// Кому из ведущих администратор передал игру: '|host:h1|host:h2|'.
+if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'sharedTo')) {
+  db.exec("ALTER TABLE saved_games ADD COLUMN sharedTo TEXT NOT NULL DEFAULT ''");
+}
 // Текст записан программой на слух, и человек его ещё не проверил.
 if (!db.prepare('PRAGMA table_info(tracks)').all().some(c => c.name === 'draft')) {
   db.exec('ALTER TABLE tracks ADD COLUMN draft INTEGER NOT NULL DEFAULT 0');
@@ -1029,7 +1033,11 @@ function removeTrackFromAllRounds(trackId) {
    если трек удалят из банка позже, его аудио пропадёт и из игры.
 
    У каждого свои сохранённые игры: ведущий видит только собственные. */
-const ownGame = (req, id) => db.prepare('SELECT * FROM saved_games WHERE id = ? AND owner = ?').get(id, req.user.owner);
+/* Переданная игра — та же самая запись, а не копия: от номера игры зависит
+   раскладка бланков, у копии печатные листы не сошлись бы с программой. */
+const MY_GAME = "(owner = @me OR instr(sharedTo, '|' || @me || '|') > 0)";
+const ownGame = (req, id) => db.prepare(`SELECT * FROM saved_games WHERE id = @id AND ${MY_GAME}`).get({ id, me: req.user.owner });
+const sharedList = s => String(s || '').split('|').filter(Boolean);
 
 app.post('/api/saved-games', requirePlayer, (req, res) => {
   try {
@@ -1073,7 +1081,7 @@ app.post('/api/saved-games', requirePlayer, (req, res) => {
 
 app.get('/api/saved-games', requirePlayer, (req, res) => {
   try {
-    const rows = db.prepare('SELECT id, name, createdAt, data FROM saved_games WHERE owner = ? ORDER BY createdAt DESC').all(req.user.owner);
+    const rows = db.prepare(`SELECT id, name, createdAt, data, owner, sharedTo FROM saved_games WHERE ${MY_GAME} ORDER BY createdAt DESC`).all({ me: req.user.owner });
     res.json(rows.map(r => {
       const data = JSON.parse(r.data);
       const nonEmpty = (data.rounds || []).filter(rr => Object.keys(rr.map || {}).length);
@@ -1083,7 +1091,8 @@ app.get('/api/saved-games', requirePlayer, (req, res) => {
       // клеток на бланке всегда 25, и если в блоке треков меньше, часть клеток
       // останется пустой — про это стоит предупредить ДО печати тиража.
       const roundSizes = nonEmpty.map(rr => new Set(Object.values(rr.map || {}).filter(Boolean)).size);
-      return { id: r.id, name: r.name, createdAt: r.createdAt, roundsCount, trackCount, roundSizes };
+      return { id: r.id, name: r.name, createdAt: r.createdAt, roundsCount, trackCount, roundSizes,
+        ...(r.owner === req.user.owner ? { sharedTo: sharedList(r.sharedTo).map(o => o.replace('host:', '')) } : { given: true }) };
     }));
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
@@ -1119,7 +1128,7 @@ app.put('/api/saved-games/:id/blanks-count', requirePlayer, (req, res) => {
    Этого хватает, чтобы страница игры восстановила состав каждого номера. */
 app.get('/api/blank-decks', requirePlayer, (req, res) => {
   try {
-    const rows = db.prepare('SELECT id, name, data, blanksCount FROM saved_games WHERE owner = ? AND blanksCount > 0 ORDER BY createdAt DESC').all(req.user.owner);
+    const rows = db.prepare(`SELECT id, name, data, blanksCount FROM saved_games WHERE ${MY_GAME} AND blanksCount > 0 ORDER BY createdAt DESC`).all({ me: req.user.owner });
     res.json(rows.map(r => ({
       id: r.id, name: r.name, blanksCount: r.blanksCount,
       rounds: (JSON.parse(r.data).rounds || []).map(rr => ({ map: rr.map || {} })),
@@ -1129,8 +1138,30 @@ app.get('/api/blank-decks', requirePlayer, (req, res) => {
 
 app.delete('/api/saved-games/:id', requirePlayer, (req, res) => {
   try {
-    db.prepare('DELETE FROM saved_games WHERE id = ? AND owner = ?').run(req.params.id, req.user.owner);
+    const row = ownGame(req, req.params.id);
+    // Чужую (переданную) игру ведущий только убирает у себя из списка.
+    if (row && row.owner !== req.user.owner) shareGame(row, req.user.owner, false);
+    else db.prepare('DELETE FROM saved_games WHERE id = ? AND owner = ?').run(req.params.id, req.user.owner);
     res.json({ ok: true });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+function shareGame(row, owner, on) {
+  const list = sharedList(row.sharedTo).filter(o => o !== owner);
+  if (on) list.push(owner);
+  db.prepare('UPDATE saved_games SET sharedTo = ? WHERE id = ?').run(list.length ? `|${list.join('|')}|` : '', row.id);
+}
+/* Передать игру ведущему: она появляется в его «Сохранённых играх», дальше он
+   сам сохраняет её на свой компьютер. */
+app.put('/api/saved-games/:id/share', requireAdmin, (req, res) => {
+  try {
+    const row = ownGame(req, req.params.id);
+    if (!row) return res.status(404).json({ error: 'Игра не найдена' });
+    const { hostId, on } = req.body || {};
+    const host = db.prepare('SELECT id, name FROM hosts WHERE id = ?').get(String(hostId || ''));
+    if (!host) return res.status(404).json({ error: 'Ведущий не найден' });
+    shareGame(row, 'host:' + host.id, !!on);
+    res.json({ ok: true, name: host.name });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
@@ -1153,7 +1184,9 @@ app.get('/api/saved-games/:id/offline', requirePlayer, async (req, res) => {
     }
     // Оформление бланков (заголовок, номинация, ссылка для QR) — чтобы без
     // интернета бланки печатались такими же, как ведущий настроил на сайте.
-    const blanksDesign = (loadOwnerSettings(req.user) || {}).blanksDesign || null;
+    // У переданной игры оформление того, кто её собрал: бланки печатал он.
+    const author = row.owner === 'admin' ? { role: 'admin', owner: 'admin' } : { role: 'host', owner: row.owner };
+    const blanksDesign = (loadOwnerSettings(author) || {}).blanksDesign || null;
     res.json({ id: row.id, name: row.name, savedAt: row.createdAt, rounds: data.rounds, tracks, blanksDesign, blanksCount: row.blanksCount });
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });

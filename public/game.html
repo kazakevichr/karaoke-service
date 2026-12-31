@@ -625,12 +625,14 @@ $('btnSaveGame').onclick = async () => {
     say('gStatus', `Игра «${name.trim()}» сохранена — она в разделе «Сохранённые игры»`);
   }catch(e){ say('gStatus', e.message, true); }
 };
+let isAdmin=false;
 async function renderSavedGames(){
   const box=$('savedGamesList'); box.innerHTML='<div class="hint">Загрузка…</div>';
   let list=[];
   try{ list=await apiListSavedGames(); }
   catch(e){ box.innerHTML='<div class="warn">Не удалось загрузить список</div>'; return; }
   const onComputer = new Set((await MBOffline.listGames().catch(()=>[])).map(g=>g.id));
+  const hosts = isAdmin ? await fetch('/api/hosts').then(r=>r.ok?r.json():[]).catch(()=>[]) : [];
   box.innerHTML='';
   if(!list.length){
     box.innerHTML='<div class="hint">Пока нет ни одной сохранённой игры. Нажмите «Сохранить игру».</div>';
@@ -638,12 +640,15 @@ async function renderSavedGames(){
   }
   list.forEach(g=>{
     const row=document.createElement('div'); row.className='sg-row';
-    row.innerHTML=`<div class="tt">${escapeHtml(g.name)}<small>${new Date(g.createdAt).toLocaleString('ru')} · ${g.roundsCount} раунд(ов) · ${g.trackCount} треков</small>
+    row.innerHTML=`<div class="tt">${escapeHtml(g.name)}<small>${new Date(g.createdAt).toLocaleString('ru')} · ${g.roundsCount} раунд(ов) · ${g.trackCount} треков${g.given?' · передал администратор':''}</small>
+        <small data-shared style="display:block"></small>
         <small data-dl-status style="display:block">${onComputer.has(g.id)?'Сохранена на этом компьютере':''}</small></div>
       <button class="sec" data-edit title="Вернуть раскладку этой игры в раунды, чтобы поправить и сохранить заново">Открыть для правки</button>
       <button class="sec" data-list title="Блок, номер, название, исполнитель + проверка на повторы">Список треков</button>
       <button class="sec" data-dl>Сохранить на этот компьютер</button>
-      <button class="gh" data-del>Удалить</button>`;
+      ${hosts.length?`<select data-share title="Игра появится у ведущего в «Сохранённых играх»"><option value="">Передать ведущему…</option>${hosts.map(h=>`<option value="${escapeHtml(h.id)}">${escapeHtml(h.name)}</option>`).join('')}</select>`:''}
+      <button class="gh" data-del>${g.given?'Убрать':'Удалить'}</button>`;
+    if(hosts.length) shareControl(row, g, hosts);
     const dlBtn=row.querySelector('[data-dl]'), dlStatus=row.querySelector('[data-dl-status]');
     dlBtn.onclick=()=>saveGameToComputer(g.id, dlStatus, dlBtn);
     // Здесь — «посмотреть»: список открывается соседней вкладкой прямо в
@@ -652,13 +657,34 @@ async function renderSavedGames(){
     row.querySelector('[data-edit]').onclick=()=>loadSavedGameIntoRounds(g);
     row.querySelector('[data-del]').onclick=async()=>{
       const printed = decks.some(d=>d.id===g.id) ? ' По ней напечатаны бланки — программа перестанет следить, кто выигрывает.' : '';
-      if(!confirm(`Удалить сохранённую игру «${g.name}»?${printed} На компьютерах, где она уже сохранена для игры без интернета, она останется — убрать её оттуда можно на странице «Без интернета».`)) return;
+      if(g.given ? !confirm(`Убрать игру «${g.name}» из вашего списка? Вернуть её сможет администратор.`) : !confirm(`Удалить сохранённую игру «${g.name}»?${printed} На компьютерах, где она уже сохранена для игры без интернета, она останется — убрать её оттуда можно на странице «Без интернета».`)) return;
       await apiDeleteSavedGame(g.id);
       loadDecks().catch(e=>console.error(e));
       renderSavedGames();
     };
     box.appendChild(row);
   });
+}
+/* Передать игру ведущему. Выбрать того же ведущего ещё раз — забрать назад. */
+function shareControl(row, g, hosts){
+  const sel=row.querySelector('[data-share]'), note=row.querySelector('[data-shared]');
+  const name=id=>(hosts.find(h=>h.id===id)||{}).name||'';
+  const draw=()=>{
+    note.textContent=g.sharedTo.length ? 'Передана: '+g.sharedTo.map(name).filter(Boolean).join(', ') : '';
+    [...sel.options].forEach(o=>{ if(o.value) o.textContent=(g.sharedTo.includes(o.value)?'Забрать у: ':'')+name(o.value); });
+  };
+  sel.onchange=async()=>{
+    const id=sel.value, on=!g.sharedTo.includes(id); sel.value='';
+    if(!id || (!on && !confirm(`Забрать игру «${g.name}» у ведущего ${name(id)}?`))) return;
+    sel.disabled=true;
+    try{
+      const r=await fetch(`/api/saved-games/${encodeURIComponent(g.id)}/share`, { method:'PUT', headers:{'Content-Type':'application/json'}, body:JSON.stringify({ hostId:id, on }) });
+      if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error||'сервер не ответил');
+      g.sharedTo=on ? [...g.sharedTo, id] : g.sharedTo.filter(x=>x!==id); draw();
+    }catch(e){ note.textContent='Не получилось передать: '+e.message; }
+    sel.disabled=false;
+  };
+  draw();
 }
 /* Сохранённая игра — неизменный снимок. Чтобы её поправить, раскладку
    возвращают в раунды: дальше как обычно — «Настройка раундов», правка, и
@@ -689,6 +715,7 @@ $('btnSavedGamesClose').onclick=()=>$('savedGamesView').classList.remove('on');
 /* ========== СТАРТ ========== */
 if('serviceWorker' in navigator) navigator.serviceWorker.register('/sw.js').catch(()=>{});
 apiMe().then(me=>{
+  isAdmin = me.role==='admin';
   if(me.role==='host') $('whoAmI').textContent = `${me.name} · доступ до ${me.accessUntilText}`;
 });
 (async function init(){
