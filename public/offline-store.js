@@ -206,6 +206,7 @@ const MBOffline = (() => {
     Object.values(g.tracks || {}).forEach(t => {
       tracks[t.id] = {
         id: t.id, title: t.title, artist: t.artist, hook: t.hook, lines: t.lines || [],
+        syncPct: t.syncPct, cues: t.cues || {},
         audioKey: t.audioKey, photoKey: t.photoKey,
       };
     });
