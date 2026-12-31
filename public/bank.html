@@ -975,32 +975,7 @@ async function loadRow(row){
     }catch(e){ /* обложка необязательна */ }
   }
 
-  // Текст — у той же записи; если у неё нет — общий поиск (с проверкой,
-  // что найдено именно про эту песню и это вообще текст).
-  let lyrics=(found&&found.lyrics)||'';
-  if(!lyrics.trim()){
-    try{
-      const q=new URLSearchParams({ artist:found?found.artist:artist, title:found?found.title:title });
-      if(found) q.set('ym', found.trackId);
-      const lr=await fetch('/api/lyrics?'+q);
-      if(lr.ok){ const ld=await lr.json(); lyrics=ld.lyrics||''; }
-    }catch(e){ /* текст необязателен, впишется вручную позже */ }
-  }
-
-  let linesRes=[], syncPct=null;
-  if(lyrics.trim()){
-    setRow(row,'load','синхронизирую текст…');
-    try{
-      const fd=new FormData(); fd.append('audio',audioFile,audioFile.name); fd.append('lyricsHint',lyrics.slice(0,800));
-      const tr=await fetch('/api/transcribe',{method:'POST',body:fd});
-      const td=await tr.json();
-      if(tr.ok){
-        const res=align(td.words||[], parseLyrics(lyrics), td.duration);
-        linesRes=res.lines;
-        syncPct=Math.round(res.matched/res.total*100);
-      }
-    }catch(e){ /* синхрон не удался — трек всё равно сохранится, досинхронизируете вручную */ }
-  }
+  const { lyrics, lines:linesRes, syncPct, borrowed }=await findLyrics(row, found, artist, title, audioFile);
   if(!batchRows.includes(row)) return;                             // окно закрыли — не сохраняем
 
   // «Другая версия» пишется поверх уже загруженной: тот же id, те же числа.
@@ -1013,7 +988,49 @@ async function loadRow(row){
   row.id=id;
   bank=[saved, ...bank.filter(t=>t.id!==id)];                       // весь банк перечитаем при закрытии окна
   setRow(row,'ok', `${artist?artist+' — ':''}${title}`
-    + (!lyrics.trim() ? ' · текст не найден, впишите вручную' : syncPct!=null && syncPct<55 ? ` · синхрон ${syncPct}%, проверьте` : ''));
+    + (!lyrics.trim() ? ' · текст не найден, впишите вручную'
+      : (borrowed ? ' · текст с другой записи' : '') + (syncPct!=null && syncPct<SYNC_OK ? ` · синхрон ${syncPct}%, проверьте` : '')));
+}
+
+/* Текст песни и его привязка ко времени. Свой текст записи верен всегда. Если
+   его нет, берём кандидатов — тексты других записей с тем же названием, а не
+   подошёл ни один — найденное в интернете, — и сверяем со звуком. По нашему
+   банку (400 пар) у чужой песни случайно совпадает до 24% слов, у своей
+   обычно больше 90. Не прошёл проверку — лучше без текста, чем чужие слова
+   на экране перед залом. */
+const HEARD_MIN=40;
+async function findLyrics(row, found, artist, title, audioFile){
+  const none={ lyrics:'', lines:[], syncPct:null };
+  let own=(found&&found.lyrics)||'', variants=[];
+  const query={ artist:found?found.artist:artist, title:found?found.title:title };
+  if(!own.trim()){
+    setRow(row,'load','ищу текст…');
+    try{
+      const r=await fetch('/api/lyrics-variants?'+new URLSearchParams({ ...query, line:row.line||'', ...(found?{ ym:found.trackId }:{}) }));
+      if(r.ok) ({ own, variants }=await r.json());
+    }catch(e){ /* текст необязателен */ }
+  }
+  if(own.trim()){
+    setRow(row,'load','синхронизирую текст…');
+    // Синхрон не удался — текст всё равно сохранится, досинхронизируете вручную.
+    try{ return await syncLyrics(audioFile, own); }
+    catch(e){ return { ...none, lyrics:own }; }
+  }
+  let heard=null;                                                  // распознаём один раз на все тексты
+  const check=async texts=>{
+    if(!texts.length) return null;
+    setRow(row,'load','сверяю текст со звуком…');
+    heard=heard||await transcribe(audioFile, { languageFrom:texts[0] });
+    const best=texts.map(t=>fitLyrics(heard, t)).sort((a,b)=>b.syncPct-a.syncPct)[0];
+    return best.syncPct>=HEARD_MIN ? syncLyrics(audioFile, best.lyrics, best) : null;
+  };
+  try{
+    const fit=await check(variants.map(v=>v.lyrics));
+    if(fit) return { ...fit, borrowed:true };
+    setRow(row,'load','ищу текст в интернете…');
+    const r=await fetch('/api/lyrics?'+new URLSearchParams(query));
+    return (r.ok && await check([(await r.json()).lyrics||''].filter(Boolean))) || none;
+  }catch(e){ return none; }
 }
 
 /* Название mp3-файла: сначала теги внутри файла (ID3: исполнитель TPE1,
@@ -1101,6 +1118,34 @@ function align(ww, ll, duration){
   ll.forEach(ln=>{ ln.start=ln.words[0].start; ln.end=ln.words[ln.words.length-1].end; });
   return { lines:ll, matched:known.length, total:m };
 }
+async function transcribe(audioFile, fields){
+  const fd=new FormData(); fd.append('audio',audioFile,audioFile.name||'track.mp3');
+  Object.entries(fields).forEach(([k,v])=>fd.append(k,v.slice(0,800)));
+  const r=await fetch('/api/transcribe',{method:'POST',body:fd});
+  const d=await r.json().catch(()=>({}));
+  if(!r.ok) throw new Error(d.error||'ошибка распознавания');
+  return d;
+}
+function fitLyrics(heard, lyrics){
+  const res=align(heard.words||[], parseLyrics(lyrics), heard.duration);
+  return { lyrics, lines:res.lines, matched:res.matched, total:res.total, syncPct:Math.round(res.matched/res.total*100) };
+}
+/* Привязка верного текста ко времени. Подсказка с текстом обычно помогает
+   модели расслышать слова, но иногда сбивает: она пропускает куплеты или
+   повторяет одно и то же, и совпадает 2% вместо 90. Поэтому после плохой
+   попытки пробуем наоборот и берём лучшую. first — уже готовая попытка
+   без подсказки (когда текст проверяли на слух). */
+const SYNC_OK=55;
+async function syncLyrics(audioFile, lyrics, first){
+  let best=first || fitLyrics(await transcribe(audioFile, { lyricsHint:lyrics }), lyrics);
+  if(best.syncPct<SYNC_OK){
+    try{
+      const again=fitLyrics(await transcribe(audioFile, first?{ lyricsHint:lyrics }:{ languageFrom:lyrics }), lyrics);
+      if(again.syncPct>best.syncPct) best=again;
+    }catch(e){ /* остаёмся с первой попыткой */ }
+  }
+  return best;
+}
 async function runAutoSync(){
   const t=collectEditor();
   if(!t.audio && !t.audioUrl) return say('eStatus','Нужен аудиофайл', true);
@@ -1111,14 +1156,9 @@ async function runAutoSync(){
     const audioBlob = t.audio instanceof Blob ? t.audio
       : await (await fetch('/api/tracks/'+encodeURIComponent(t.id)+'/audio-file')).blob();
     const fname=(t.audio&&t.audio.name)||('track.'+((audioBlob.type||'audio/mpeg').split('/')[1]||'mp3'));
-    const fd=new FormData(); fd.append('audio',audioBlob,fname); fd.append('lyricsHint',t.lyrics.slice(0,800));
-    const r=await fetch('/api/transcribe',{method:'POST',body:fd}); const d=await r.json();
-    if(!r.ok) throw new Error(d.error||'ошибка сервера');
-    const res=align(d.words||[], parseLyrics(t.lyrics), d.duration);
-    t.lines=res.lines;
-    const pct=Math.round(res.matched/res.total*100);
-    t.syncPct=pct;
-    say('eStatus',`Опознано ${res.matched} из ${res.total} слов (${pct}%). ${pct<55?'Лучше пройти «Синхрон вручную».':'Сохраните трек.'}`);
+    const res=await syncLyrics(new File([audioBlob],fname,{type:audioBlob.type}), t.lyrics);
+    t.lines=res.lines; t.syncPct=res.syncPct;
+    say('eStatus',`Опознано ${res.matched} из ${res.total} слов (${res.syncPct}%). ${res.syncPct<SYNC_OK?'Лучше пройти «Синхрон вручную».':'Сохраните трек.'}`);
   }catch(e){ say('eStatus','Ошибка: '+e.message, true); }
   finally{ $('btnAuto').disabled=false; }
 }

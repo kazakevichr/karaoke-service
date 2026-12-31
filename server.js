@@ -1247,7 +1247,10 @@ async function transcribeHandler(req, res) {
     form.append('timestamp_granularities[]', 'word');
     // Язык — по тексту песни. Раньше всегда стоял русский, и английские
     // песни распознавались как русская тарабарщина: синхрон 0%.
-    const language = guessLanguage(hint);
+    // languageFrom — текст, по которому только узнаём язык: когда проверяем,
+    // тот ли это текст, подсказывать его слова модели нельзя, иначе она их
+    // и «услышит».
+    const language = guessLanguage(hint || req.body.languageFrom);
     if (language) form.append('language', language);
     form.append('temperature', '0');
     if (hint) form.append('prompt', hint);
@@ -1724,6 +1727,23 @@ app.get('/api/lyrics', requireBank, async (req, res) => {
   }
 
   res.status(404).json({ error: 'Текст не найден' });
+});
+
+/* Текст для массовой загрузки: свой у выбранной записи (own) или, если его
+   нет, тексты других записей той же песни (variants). Которая из них про
+   эту песню, страница проверяет по звуку. */
+app.get('/api/lyrics-variants', requireBank, async (req, res) => {
+  const one = name => String(req.query[name] || '').trim().slice(0, 300);
+  const ym = one('ym'), title = one('title');
+  if (!title || (ym && !/^\d+(:\d+)?$/.test(ym))) return res.status(400).json({ error: 'Нужно название трека' });
+  try {
+    const r = await runYandexScript('song_lyrics', ym, one('artist'), title, one('line'));
+    if (r.error) return res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + r.error });
+    res.json({ own: r.own || '', variants: r.variants || [] });
+  } catch (e) {
+    console.error(e);
+    res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + e.message });
+  }
 });
 
 // Ищет несколько вариантов на YouTube (без скачивания) — название, канал,

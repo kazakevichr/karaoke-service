@@ -12,6 +12,7 @@
     python3 ym_lookup.py line "<строка списка как есть>"
     python3 ym_lookup.py lyrics "<исполнитель>" "<название>"
     python3 ym_lookup.py lyrics_id "<id трека>"
+    python3 ym_lookup.py song_lyrics "<id трека>" "<исполнитель>" "<название>" ["<строка списка>"]
     python3 ym_lookup.py download "<текстовый запрос>" "<путь .mp3>"
     python3 ym_lookup.py download_id "<id трека>" "<путь .mp3>"
 
@@ -565,6 +566,42 @@ def do_lyrics(artist, title):
     return {'lyrics': fetch_lyrics(best.id), 'trackId': track_meta(best)['trackId']} if best else {'lyrics': ''}
 
 
+def same_text(a, b):
+    return similar(' '.join(words(a)[:60]), ' '.join(words(b)[:60])) >= 0.8
+
+
+def do_song_lyrics(track_id, artist, title, line=''):
+    """Текст песни, даже если у самой записи его нет: own — свой, иначе
+    variants — тексты других записей с тем же названием. Название совпадает
+    и у разных песен («Зима»), поэтому чей текст верный, решает страница:
+    сверяет каждый со звуком. Каверы и караоке здесь годятся — слова те же."""
+    if track_id:
+        own = fetch_lyrics(track_id)
+        if own:
+            return {'own': own}
+    client = make_client()
+    p = parse_line(line)
+    num = str(track_id).split(':')[0]
+    found, seen = [], {num}
+    # Подсказка из строки списка (первая строчка, фильм) точнее названия.
+    clue = ' '.join([p['hint']] + p['extra']).strip()
+    queries = ([f'{strip_title(title)} {clue}'] if clue else []) + [f'{title} {artist}'.strip(), strip_title(title)]
+    for q in dict.fromkeys(queries):
+        for t in search_tracks(client, q):
+            if str(t.id) not in seen and has_lyrics(t) and title_level(title, t) == 3:
+                seen.add(str(t.id))
+                found.append(t)
+    found.sort(key=lambda t: 0 if artist and artist_level(artist, [a.name for a in (t.artists or []) if a.name]) == 2 else 1)
+    variants = []
+    for t in found[:8]:
+        text = fetch_lyrics(t.id)
+        if text and not any(same_text(text, v['lyrics']) for v in variants):
+            variants.append({'lyrics': text, 'artist': track_meta(t)['artist']})
+        if len(variants) == 5:
+            break
+    return {'variants': variants}
+
+
 def do_download_track(t, out_path):
     try:
         # Яндекс сам отдаёт готовый mp3 нужного битрейта — перекодировать не нужно.
@@ -622,6 +659,8 @@ def main():
             out = do_lyrics(args[1], args[2]) if len(args) > 2 else do_lyrics('', args[1])
         elif mode == 'lyrics_id':
             out = {'lyrics': fetch_lyrics(args[1])}
+        elif mode == 'song_lyrics':
+            out = do_song_lyrics(*(args[1:5] + [''] * 4)[:4])
         elif mode == 'download':
             out = do_download(args[1], args[2]) if len(args) > 2 else {'error': 'Нужен путь для сохранения'}
         elif mode == 'download_id':
