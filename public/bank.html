@@ -805,23 +805,28 @@ function renderBatchCategories(){
   const yb=$('batchYear'); yb.innerHTML='';
   const chip=document.createElement('button'); chip.type='button';
   chip.className='sec'+(byYear()?' on':''); chip.style.cssText='padding:6px 13px;font-size:13px';
-  chip.textContent='Десятилетие — само, по году песни';
+  chip.textContent='Категория — сама, по году песни';
   chip.onclick=()=>{ batchByYear=!byYear(); renderBatchCategories(); };
   const note=document.createElement('span'); note.className='usedin';
-  note.textContent=byYear()?'добавит «Ретро», «90е», «00е», «10е» или «20е»':'выключено: песни попадут только в выбранные категории';
+  note.textContent=byYear()?'добавит «Ретро», «90е», «00е», «10е», «20е» или «Новогодние»':'выключено: песни попадут только в выбранные категории';
   yb.append(chip, note);
 }
-/* Десятилетие ставим сами, если человек не выбрал свою тему: новогодняя песня
-   не должна летом выпасть в раунде «90е». Нажал на кнопку — решает он. */
+/* Категорию ставим сами — десятилетие, а новогодним по названию «Новогодние»:
+   им нечего делать летом в раунде «90е». Выбрал человек свою тему — не
+   вмешиваемся, пока сам не нажмёт кнопку. */
 let batchByYear=null;
 const byYear=()=>batchByYear==null ? !(batchCats||[]).some(c=>c!=='Общая') : batchByYear;
 const DECADES=['Ретро','90е','00е','10е','20е'];
 const decadeOf=y=>!y?'':y<1990?'Ретро':y<2000?'90е':y<2010?'00е':y<2020?'10е':'20е';
-async function findDecade(artist, title){
+const NEW_YEAR=/нов(ый|ого|ым|ому)\s+год|новогодн|[её]лочк|снегуроч|дед(а|у|ом)?\s+мороз|new\s+year|christmas|jingle|let it snow/i;
+async function findCategory(artist, title){
   try{
-    const r=await fetch('/api/track-year?'+new URLSearchParams({ artist, title }));
-    const c=r.ok ? decadeOf((await r.json()).year) : '';
-    if(c && !settings.categories.includes(c)){ settings.categories.push(c); settings.categories.sort(); apiAddCategory(c); }
+    let c=settings.categories.find(x=>/^новогодн/i.test(x))||'Новогодние';
+    if(!NEW_YEAR.test(title)){
+      const r=await fetch('/api/track-year?'+new URLSearchParams({ artist, title }));
+      c=r.ok ? decadeOf((await r.json()).year) : '';
+    }
+    if(c && !settings.categories.includes(c)){ settings.categories.push(c); settings.categories.sort(); apiAddCategory(c); fillLibCatFilter(); }
     return c;
   }catch(e){ return ''; }
 }
@@ -1046,7 +1051,7 @@ async function loadRow(row){
 async function fillTrack(row, track, found, fresh){
   const { id, title, artist }=track, closed=()=>{ if(fresh && !batchRows.includes(row)) throw new Error('загрузка прервана'); };
   if(fresh) await apiSaveTrackMeta(track);
-  const decade=!row.keep && byYear() && artist ? findDecade(artist, title) : Promise.resolve('');
+  const decade=!row.keep && byYear() && artist ? findCategory(artist, title) : Promise.resolve('');
   if(row.file) await apiUploadAudio(id, row.file); else await apiAudioFromYandex(id, found.trackId);
   closed();
 
@@ -1208,9 +1213,9 @@ const FIXES=[
   { name:'Не указан припев, песня играет с начала', note:'найду по повторяющимся строчкам, бесплатно', button:'Найти припевы',
     pick:t=>!(+t.hook>0) && hasSync(t) && (t.syncPct==null || t.syncPct>=SYNC_OK) && findHook(t.lines)>0, run:async t=>{
       const hook=findHook(t.lines); await apiPatchTrack(t.id,{ hook }); return ['ok','припев с '+fmt(hook)]; } },
-  { name:'Без категории', note:'поставлю десятилетие по году песни, на весь банк уйдёт несколько центов', button:'Проставить',
+  { name:'Без категории', note:'поставлю десятилетие по году песни, новогодним — «Новогодние»; уйдёт несколько центов', button:'Проставить',
     pick:t=>!(t.categories||[]).some(c=>c!=='Общая'), run:async t=>{
-      const c=await findDecade(t.artist, t.title);
+      const c=await findCategory(t.artist, t.title);
       if(!c) return ['bad','год не нашёлся, поставьте сами'];
       await apiPatchTrack(t.id,{ categories:[...(t.categories||[]), c] }); return ['ok',c]; } },
   { name:'Похоже на каверы и караоке вместо оригинала', note:'скачайте оригинал в боте и замените, место в раундах сохранится', button:'Заменить своими mp3',
@@ -1337,17 +1342,20 @@ function fitLyrics(heard, lyrics){
   const res=align(heard.words||[], parseLyrics(lyrics), heard.duration);
   return { lyrics, lines:res.lines, matched:res.matched, total:res.total, syncPct:Math.round(res.matched/res.total*100) };
 }
-/* Привязка верного текста ко времени. Обычно хватает одного раза; если
-   совпало мало, песня распознаётся по кускам, и берётся лучшая попытка. */
+/* Привязка верного текста ко времени. Сначала по кускам: на трудных песнях
+   это 93% вместо 8 (замер 31.12.2026), на лёгких — не хуже. Совпало мало —
+   пробуем песню целиком и берём лучшее. */
 const SYNC_OK=55;
 async function syncLyrics(src, lyrics){
-  let best=fitLyrics(await transcribe(src, { lyrics }), lyrics);
-  if(best.syncPct<SYNC_OK){
+  let best=null, error=null;
+  for(const mode of ['parts','']){
     try{
-      const again=fitLyrics(await transcribe(src, { lyrics, mode:'parts' }), lyrics);
-      if(again.syncPct>best.syncPct) best=again;
-    }catch(e){ console.warn('Распознавание по кускам:', e.message); }
+      const fit=fitLyrics(await transcribe(src, { lyrics, mode }), lyrics);
+      if(!best || fit.syncPct>best.syncPct) best=fit;
+      if(best.syncPct>=SYNC_OK) break;
+    }catch(e){ error=e; console.warn('Синхрон:', e.message); }
   }
+  if(!best) throw error;
   return best;
 }
 /* Что поётся на записи, без времени. matchText — какая доля слов текста
