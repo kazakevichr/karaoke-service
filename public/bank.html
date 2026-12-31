@@ -1218,8 +1218,9 @@ const FIXES=[
       const c=await findCategory(t.artist, t.title);
       if(!c) return ['bad','год не нашёлся, поставьте сами'];
       await apiPatchTrack(t.id,{ categories:[...(t.categories||[]), c] }); return ['ok',c]; } },
-  { name:'Похоже на каверы и караоке вместо оригинала', note:'скачайте оригинал в боте и замените, место в раундах сохранится', button:'Заменить своими mp3',
-    pick:t=>COVER.test(t.title)||COVER.test(t.artist), open:replaceCovers },
+  { name:'Похоже на каверы и караоке вместо оригинала, слова на записи не те', note:'скачайте оригинал в боте и замените, место в раундах сохранится', button:'Заменить своими mp3',
+    // Меньше 20% слов даже после починки — на записи поётся не то.
+    pick:t=>COVER.test(t.title)||COVER.test(t.artist)||(hasText(t)&&t.syncPct!=null&&t.syncPct<20), open:replaceCovers },
 ];
 let fixing=false;
 async function fixSync(t){
