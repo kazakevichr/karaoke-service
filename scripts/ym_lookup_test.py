@@ -85,6 +85,11 @@ class Compare(unittest.TestCase):
         self.assertTrue(ym.is_cover(track(['Руки Вверх!'], 'Крошка моя', 'Instrumental'), ''))
         self.assertTrue(ym.is_cover(track(['Karaoke'], 'Toxic', '', 'The Karaoke Channel'), 'britney spears toxic'))
 
+    def test_famous_beats_lyrics(self):
+        known = ym.track_score(track(['Надежда Кадышева'], 'Ой, мороз, мороз', text=False), 0, '', 0, 3, '')
+        punk = ym.track_score(track(['Бахыт Компот'], 'Ой, мороз, мороз'), 8, '', 0, 3, '')
+        self.assertGreater(known, punk)
+
 
 if __name__ == '__main__':
     unittest.main()
