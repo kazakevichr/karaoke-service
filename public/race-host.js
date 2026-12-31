@@ -63,7 +63,7 @@ const MBRace = (function () {
         method: method || 'GET', cache: 'no-store',
         headers: body ? { 'Content-Type': 'application/json' } : undefined,
         body: body ? JSON.stringify(body) : undefined,
-      });
+      }).catch(() => { throw new Error('нет интернета. Раздайте его с телефона и попробуйте ещё раз'); });
       const d = await r.json().catch(() => ({}));
       if (!r.ok) {
         if (typeof redirectOnAuthError === 'function') redirectOnAuthError(r);

@@ -135,6 +135,11 @@ if (!db.prepare('PRAGMA table_info(saved_games)').all().some(c => c.name === 'bl
 if (!db.prepare('PRAGMA table_info(tracks)').all().some(c => c.name === 'draft')) {
   db.exec('ALTER TABLE tracks ADD COLUMN draft INTEGER NOT NULL DEFAULT 0');
 }
+// Места в песне, отмеченные руками: { words, vocal } — секунды, с которых
+// начинаются слова и распевка. Не отмечены — страница находит их сама (cues.js).
+if (!db.prepare('PRAGMA table_info(tracks)').all().some(c => c.name === 'cues')) {
+  db.exec("ALTER TABLE tracks ADD COLUMN cues TEXT NOT NULL DEFAULT '{}'");
+}
 // Ведущий, которому администратор разрешил вести банк треков.
 if (!db.prepare('PRAGMA table_info(hosts)').all().some(c => c.name === 'canEditBank')) {
   db.exec('ALTER TABLE hosts ADD COLUMN canEditBank INTEGER NOT NULL DEFAULT 0');
@@ -725,7 +730,7 @@ async function rowToTrack(row, withMedia = true) {
     id: row.id, title: row.title, artist: row.artist, album: row.album,
     hook: row.hook, lyrics: row.lyrics,
     lines: JSON.parse(row.lines || '[]'),
-    syncPct: row.syncPct, draft: !!row.draft,
+    syncPct: row.syncPct, draft: !!row.draft, cues: JSON.parse(row.cues || '{}'),
     categories: JSON.parse(row.categories || '[]'),
     audioUrl: withMedia ? await s3Url(row.audioKey) : null,
     photoUrl: withMedia ? await s3Url(row.photoKey) : null,
@@ -771,6 +776,17 @@ app.get('/api/tracks', requirePlayer, async (req, res) => {
   } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
 });
 
+/* Послушать трек до того, как ставить его в раунд. Отдельно от списка, чтобы
+   ведущему без права на банк не раздавать ссылки на всю музыку сразу. */
+app.get('/api/tracks/:id/audio-url', requirePlayer, async (req, res) => {
+  try {
+    const row = db.prepare('SELECT audioKey FROM tracks WHERE id = ?').get(req.params.id);
+    if (!row || !row.audioKey) return res.status(404).json({ error: 'У трека нет музыки' });
+    res.json({ url: await s3Url(row.audioKey) });
+  } catch (e) { console.error(e); res.status(500).json({ error: e.message }); }
+});
+
+const cleanCues = c => Object.fromEntries(['words', 'vocal'].map(k => [k, Math.round(+(c || {})[k] * 10) / 10]).filter(([, v]) => v > 0));
 app.put('/api/tracks/:id', requireBank, async (req, res) => {
   try {
     const id = req.params.id;
@@ -780,22 +796,22 @@ app.put('/api/tracks/:id', requireBank, async (req, res) => {
     // Чего в запросе нет, то не меняем: починка банка присылает только своё
     // (синхрон, припев) и не затирает правки из другой вкладки.
     if (existing) {
-      const saved = { ...existing, lines: JSON.parse(existing.lines || '[]'), categories: JSON.parse(existing.categories || '[]') };
-      ['title', 'artist', 'album', 'hook', 'lyrics', 'lines', 'syncPct', 'categories', 'draft']
+      const saved = { ...existing, lines: JSON.parse(existing.lines || '[]'), categories: JSON.parse(existing.categories || '[]'), cues: JSON.parse(existing.cues || '{}') };
+      ['title', 'artist', 'album', 'hook', 'lyrics', 'lines', 'syncPct', 'categories', 'draft', 'cues']
         .forEach(k => { if (b[k] === undefined) b[k] = saved[k]; });
     }
     db.prepare(`
-      INSERT INTO tracks (id, title, artist, album, hook, lyrics, lines, syncPct, draft, categories, audioKey, photoKey, audioType, createdAt)
-      VALUES (@id, @title, @artist, @album, @hook, @lyrics, @lines, @syncPct, @draft, @categories, @audioKey, @photoKey, @audioType, @createdAt)
+      INSERT INTO tracks (id, title, artist, album, hook, lyrics, lines, syncPct, draft, cues, categories, audioKey, photoKey, audioType, createdAt)
+      VALUES (@id, @title, @artist, @album, @hook, @lyrics, @lines, @syncPct, @draft, @cues, @categories, @audioKey, @photoKey, @audioType, @createdAt)
       ON CONFLICT(id) DO UPDATE SET
         title=excluded.title, artist=excluded.artist, album=excluded.album, hook=excluded.hook,
         lyrics=excluded.lyrics, lines=excluded.lines, syncPct=excluded.syncPct, draft=excluded.draft,
-        categories=excluded.categories
+        categories=excluded.categories, cues=excluded.cues
     `).run({
       id, title: b.title || '', artist: b.artist || '', album: b.album || '',
       hook: +b.hook || 0, lyrics: b.lyrics || '', draft: b.draft ? 1 : 0,
       lines: JSON.stringify(b.lines || []), syncPct: b.syncPct == null ? null : b.syncPct,
-      categories: JSON.stringify(b.categories || []),
+      categories: JSON.stringify(b.categories || []), cues: JSON.stringify(cleanCues(b.cues)),
       audioKey: existing ? existing.audioKey : null, photoKey: existing ? existing.photoKey : null,
       audioType: existing ? existing.audioType : null,
       createdAt,
@@ -1037,7 +1053,7 @@ app.post('/api/saved-games', requirePlayer, (req, res) => {
       if (row) {
         tracksSnapshot[id] = {
           id: row.id, title: row.title, artist: row.artist, album: row.album, hook: row.hook,
-          lyrics: row.lyrics, lines: JSON.parse(row.lines || '[]'), syncPct: row.syncPct,
+          lyrics: row.lyrics, lines: JSON.parse(row.lines || '[]'), syncPct: row.syncPct, cues: JSON.parse(row.cues || '{}'),
           audioKey: row.audioKey, audioType: row.audioType, photoKey: row.photoKey,
         };
       }
@@ -1130,6 +1146,7 @@ app.get('/api/saved-games/:id/offline', requirePlayer, async (req, res) => {
     for (const [id, t] of Object.entries(data.tracks || {})) {
       tracks[id] = {
         id, title: t.title, artist: t.artist, album: t.album, hook: t.hook, lines: t.lines || [],
+        syncPct: t.syncPct, cues: t.cues || {},
         audioKey: t.audioKey || null, photoKey: t.photoKey || null, audioType: t.audioType || null,
         audioUrl: await s3Url(t.audioKey), photoUrl: await s3Url(t.photoKey),
       };
@@ -1867,6 +1884,23 @@ app.get('/api/lyrics-variants', requireBank, async (req, res) => {
     const r = await runYandexScript('song_lyrics', ym, one('artist'), title, one('line'));
     if (r.error) return res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + r.error });
     res.json({ own: r.own || '', variants: r.variants || [] });
+  } catch (e) {
+    console.error(e);
+    res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + e.message });
+  }
+});
+
+/* Готовая разметка Яндекса: время каждой строки, бесплатно и точнее
+   распознавания. По id записи (ym) или по названию и длине (duration) — для
+   песен, которые уже лежат в банке. Разметки нет — lrc пустой. */
+app.get('/api/track-lrc', requireBank, async (req, res) => {
+  const one = name => String(req.query[name] || '').trim().slice(0, 300);
+  const ym = one('ym'), title = one('title'), duration = +req.query.duration || 0;
+  if (ym ? !/^\d+(:\d+)?$/.test(ym) : !(title && duration)) return res.status(400).json({ error: 'Нужен id записи или название и длина' });
+  try {
+    const r = ym ? await runYandexScript('lrc', ym) : await runYandexScript('song_lrc', one('artist'), title, String(duration));
+    if (r.error) return res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + r.error });
+    res.json({ lrc: r.lrc || '', diff: r.diff || 0 });
   } catch (e) {
     console.error(e);
     res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + e.message });

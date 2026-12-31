@@ -2,9 +2,9 @@
    нужно, чтобы она открывалась по адресу сайта и без интернета. Остальной
    сайт не трогает: онлайн-страницы и API ходят в сеть как обычно, а аудио
    для игры без интернета лежит не здесь, а в IndexedDB (offline-store.js). */
-const CACHE = 'muzbingo-offline-v4';
+const CACHE = 'muzbingo-offline-v5';
 // Страница и её код: сначала сеть, чтобы обновления доезжали сами.
-const FRESH = ['/offline', '/offline-store.js', '/license-key.js', '/blanks-core.js', '/blanks-watch.js', '/crazy-menu.js', '/game.css', '/manifest.webmanifest', '/icon.svg'];
+const FRESH = ['/offline', '/offline-store.js', '/cues.js', '/license-key.js', '/blanks-core.js', '/blanks-watch.js', '/crazy-menu.js', '/race-host.js', '/game.css', '/manifest.webmanifest', '/icon.svg'];
 // Шрифты экрана и бланков, pdfkit — несколько мегабайт, и они не
 // меняются. Берём из кэша, а в кэш кладём при первом обращении: если
 // сложить их в установку, один оборвавшийся файл сорвал бы установку

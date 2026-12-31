@@ -57,7 +57,19 @@
           background:rgba(255,255,255,.03); margin-bottom:6px; }
   .mrow:hover { background:rgba(217,45,69,.22); }
   .mrow .tt small { color:var(--past); display:block; font-size:12px; }
-  .mrow .ic { width:30px; text-align:center; flex-shrink:0; }
+  .mrow .tt { flex:1; min-width:0; }
+  .mrow.now { flex-wrap:wrap; background:rgba(47,91,240,.18); }
+  .play { width:38px; height:38px; padding:0; flex-shrink:0; background:rgba(255,255,255,.1); }
+  .play svg { width:14px; height:14px; fill:#fff; display:block; margin:auto; }
+  .now .play { background:var(--accent2); }
+  .places { display:flex; gap:6px; align-items:center; flex-basis:100%; padding-left:50px; cursor:default; }
+  .places button { padding:7px 10px; font-size:13px; font-weight:400; }
+  .places button:disabled { opacity:.35; cursor:default; }
+  .places .prog { flex:1; height:22px; display:flex; align-items:center; cursor:pointer; }
+  .places .prog i { display:block; width:100%; height:5px; border-radius:3px; background:linear-gradient(var(--accent2),var(--accent2)) no-repeat rgba(255,255,255,.15); background-size:0 100%; }
+  .places small { color:var(--past); min-width:34px; text-align:right; }
+  #pickNow:not(:empty) { margin-top:12px; padding-bottom:6px; border-bottom:1px solid rgba(255,255,255,.12); }
+  #pickNow .mrow { cursor:default; } #pickNow .mrow:not(.now):hover { background:rgba(255,255,255,.03); }
   .row { display:flex; gap:12px; flex-wrap:wrap; margin-bottom:0; align-items:flex-end; }
 </style>
 </head>
@@ -86,6 +98,7 @@
       <select id="pickCat" style="width:200px"></select>
       <input type="text" id="pickSearch" placeholder="Поиск по названию или исполнителю" style="flex:1;min-width:200px">
     </div>
+    <div id="pickNow"></div>
     <div class="mlist" id="pickList"></div>
     <div class="row" style="margin:0">
       <button class="gh" id="pickClear">Убрать трек с числа</button>
@@ -95,7 +108,10 @@
   </div>
 </div>
 
+<audio id="audio"></audio>
+
 <script src="/shared.js"></script>
+<script src="/cues.js"></script>
 <script>
 let bank = [];
 let settings = { categories:['Общая'], activeRound:0, rounds:[freshRound(),freshRound(),freshRound()] };
@@ -211,7 +227,7 @@ window.onSettingsConflict = (fresh, why) => {
   settings = fresh;
   if(!settings.categories || !settings.categories.length) settings.categories = cats;
   if(!settings.rounds[settings.activeRound]) settings.activeRound = 0;
-  $('picker').classList.remove('on');
+  closePicker();
   syncRoundControls(); renderRoundTabs(); renderGrid();
   if(why !== 'refresh') say('sStatus', 'Раунды успели измениться в другой вкладке — показана свежая расстановка. Повторите последнее действие.', true);
 };
@@ -227,8 +243,76 @@ function openPicker(n){
   sel.innerHTML='<option value="">Все категории</option>'+settings.categories.map(c=>`<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join('');
   const cat=activeRound().category;
   sel.value = settings.categories.includes(cat) ? cat : '';
+  const now=trackById(bank, (activeRound().map||{})[n]);
+  $('pickNow').innerHTML='';
+  if(now) $('pickNow').appendChild(pickRow(now, 'Сейчас на этом числе'));
+  $('pickClear').style.display=now?'':'none';
   $('pickSearch').value=''; renderPick(); $('picker').classList.add('on'); $('pickSearch').focus();
 }
+function closePicker(){ stopListen(); $('picker').classList.remove('on'); }
+// Строка трека: слева кнопка «послушать», нажатие на остальное — поставить на число.
+function pickRow(t, note){
+  const where=note ? '' : roundsContaining(settings.rounds, t.id).join(', ');
+  const d=document.createElement('div'); d.className='mrow'; d.dataset.id=t.id;
+  d.innerHTML=`<button type="button" class="play" title="Послушать" aria-label="Послушать: ${escapeHtml(t.title||'')}">${ICON.play}</button>
+    <div class="tt">${escapeHtml(t.title||'Без названия')}<small>${[escapeHtml(t.artist||''), note||'', where?'уже в: '+where:'', t.lines&&t.lines.length?'':'без слов на экране'].filter(Boolean).join(' • ')}</small></div>`;
+  d.querySelector('.play').onclick=e=>{ e.stopPropagation(); listen(t, d); };
+  if(listening===t.id) showPlaces(t, d);
+  return d;
+}
+
+/* ---- Послушать до того, как ставить ----
+   Играет с припева; под строкой — переходы к другим местам песни. */
+const audio=$('audio');
+const ICON={ play:'<svg viewBox="0 0 14 14"><path d="M2 0l12 7-12 7z"/></svg>', pause:'<svg viewBox="0 0 14 14"><path d="M1 0h4v14H1zM9 0h4v14H9z"/></svg>' };
+let listening=null;                                                 // id трека, который сейчас слушают
+function markListening(){
+  document.querySelectorAll('.mrow').forEach(d=>{
+    const on=d.dataset.id===listening;
+    d.classList.toggle('now', on);
+    d.querySelector('.play').innerHTML=on && !audio.paused ? ICON.pause : ICON.play;
+    if(!on && d.querySelector('.places')) d.querySelector('.places').remove();
+  });
+}
+function stopListen(){ listening=null; audio.pause(); audio.removeAttribute('src'); markListening(); }
+async function listen(t, row){
+  if(listening===t.id){ if(audio.paused) audio.play().catch(()=>{}); else audio.pause(); return; }
+  listening=t.id; audio.pause(); markListening(); showPlaces(t, row);
+  const cues=Cues.trackCues(t);
+  try{
+    let url=t.audioUrl;
+    if(!url){
+      const r=await fetch(`/api/tracks/${encodeURIComponent(t.id)}/audio-url`), d=await r.json().catch(()=>({}));
+      if(!r.ok) throw new Error(d.error||'музыка не открылась');
+      url=d.url;
+    }
+    if(listening!==t.id) return;                                    // уже включили другую
+    audio.src=url;
+    audio.onloadedmetadata=()=>{ audio.currentTime=Cues.startAt(cues,'hook'); audio.play().catch(()=>{}); };
+  }catch(e){ if(listening===t.id) row.querySelector('.places small').textContent=e.message; }
+}
+function showPlaces(t, row){
+  const cues=Cues.trackCues(t), box=document.createElement('div');
+  box.className='places';
+  box.onclick=e=>e.stopPropagation();
+  [['hook','Припев'],['words','Со слов'],['vocal','С распевки'],['start','С начала']].forEach(([k,name])=>{
+    const b=document.createElement('button'); b.type='button'; b.className='sec'; b.textContent=name; b.disabled=cues[k]==null;
+    b.onclick=()=>{ audio.currentTime=cues[k]; audio.play().catch(()=>{}); };
+    box.appendChild(b);
+  });
+  const p=document.createElement('div'); p.className='prog'; p.innerHTML='<i></i>';
+  p.onclick=e=>{ const r=p.getBoundingClientRect(); if(audio.duration) audio.currentTime=(e.clientX-r.left)/r.width*audio.duration; };
+  box.append(p, document.createElement('small'));
+  row.appendChild(box);
+}
+['play','pause','ended'].forEach(ev=>audio.addEventListener(ev, markListening));
+audio.addEventListener('error', ()=>{ const s=document.querySelector('.now .places small'); if(s && listening) s.textContent='не играет'; });
+audio.addEventListener('timeupdate', ()=>document.querySelectorAll('.now .places').forEach(b=>{
+  b.querySelector('i').style.backgroundSize=(audio.currentTime/audio.duration*100||0)+'% 100%';
+  b.querySelector('small').textContent=fmt(audio.currentTime);
+}));
+document.addEventListener('keydown', e=>{ if(e.code==='Escape' && $('picker').classList.contains('on')) closePicker(); });
+
 function renderPick(){
   const q=$('pickSearch').value.toLowerCase().trim();
   const cat=$('pickCat').value;
@@ -239,18 +323,16 @@ function renderPick(){
     ? `<div style="color:var(--past);padding:12px">В категории «${escapeHtml(cat)}» таких треков нет — выберите «Все категории».</div>`
     : '<div style="color:var(--past);padding:12px">В банке нет подходящих треков. Добавьте их в разделе «Банк треков».</div>';
   list.forEach(t=>{
-    const where=roundsContaining(settings.rounds, t.id);
-    const d=document.createElement('div'); d.className='mrow';
-    d.innerHTML=`<div class="ic">${t.lines&&t.lines.length?'✓':'♪'}</div>
-      <div class="tt">${escapeHtml(t.title||'Без названия')}<small>${escapeHtml(t.artist||'')}${where.length?' • уже в: '+where.join(', '):''}</small></div>`;
-    d.onclick=()=>{ activeRound().map[pickNumber]=t.id; apiSaveSettings(settings); $('picker').classList.remove('on'); renderGrid(); renderRoundTabs(); };
+    const d=pickRow(t);
+    d.onclick=()=>{ activeRound().map[pickNumber]=t.id; apiSaveSettings(settings); closePicker(); renderGrid(); renderRoundTabs(); };
     box.appendChild(d);
   });
+  markListening();
 }
 $('pickSearch').oninput=renderPick;
 $('pickCat').onchange=renderPick;
-$('pickClear').onclick=()=>{ delete activeRound().map[pickNumber]; apiSaveSettings(settings); $('picker').classList.remove('on'); renderGrid(); renderRoundTabs(); };
-$('pickClose').onclick=()=>$('picker').classList.remove('on');
+$('pickClear').onclick=()=>{ delete activeRound().map[pickNumber]; apiSaveSettings(settings); closePicker(); renderGrid(); renderRoundTabs(); };
+$('pickClose').onclick=closePicker;
 
 (async function init(){
   const me = await apiMe();

@@ -12,6 +12,8 @@
     python3 ym_lookup.py line "<строка списка как есть>"
     python3 ym_lookup.py lyrics "<исполнитель>" "<название>"
     python3 ym_lookup.py lyrics_id "<id трека>"
+    python3 ym_lookup.py lrc "<id трека>"
+    python3 ym_lookup.py song_lrc "<исполнитель>" "<название>" "<длина записи, сек>"
     python3 ym_lookup.py song_lyrics "<id трека>" "<исполнитель>" "<название>" ["<строка списка>"]
     python3 ym_lookup.py playlist "<ссылка на плейлист, альбом или трек>"
     python3 ym_lookup.py year "<исполнитель>" "<название>"
@@ -399,7 +401,8 @@ LYRICS_SIGN_KEY = 'kzqU4XhfCaY6B6JTHODeq5'
 LYRICS_CLIENT = 'YandexMusicDesktopAppWindows/5.95.0'
 
 
-def fetch_lyrics(track_id):
+def fetch_lyrics(track_id, fmt='TEXT'):
+    """Текст записи. fmt='LRC' — со временем каждой строки: «[00:12.34] слова»."""
     token = os.environ.get('YANDEX_MUSIC_TOKEN')
     if not token:
         return ''
@@ -411,7 +414,7 @@ def fetch_lyrics(track_id):
             hmac.new(LYRICS_SIGN_KEY.encode(), f'{num}{ts}'.encode(), hashlib.sha256).digest()
         ).decode()
         url = f'https://api.music.yandex.net/tracks/{num}/lyrics?' + urllib.parse.urlencode(
-            {'format': 'TEXT', 'timeStamp': ts, 'sign': sign})
+            {'format': fmt, 'timeStamp': ts, 'sign': sign})
         req = urllib.request.Request(url, headers={
             'Authorization': 'OAuth ' + token, 'X-Yandex-Music-Client': LYRICS_CLIENT})
         try:
@@ -604,6 +607,30 @@ def do_song_lyrics(track_id, artist, title, line=''):
     return {'variants': variants}
 
 
+def do_song_lrc(artist, title, duration):
+    """Готовая разметка по строкам для записи, которая уже лежит в банке: своего
+    id Яндекса у неё нет, поэтому та же ли это запись, судим по длине."""
+    client = make_client()
+    need = float(duration or 0)
+    seen, found = set(), []
+    for q in dict.fromkeys([f'{title} {artist}'.strip(), strip_title(title)]):
+        for t in search_tracks(client, q):
+            info = t.lyrics_info
+            if str(t.id) in seen or not (info and info.has_available_sync_lyrics) or title_level(title, t) < 3:
+                continue
+            seen.add(str(t.id))
+            diff = abs((t.duration_ms or 0) / 1000 - need)
+            same = artist_level(artist, [a.name for a in (t.artists or []) if a.name]) if artist else 1
+            if diff <= 3 and same:
+                found.append((diff, t))
+    found.sort(key=lambda x: x[0])
+    for diff, t in found[:3]:
+        lrc = fetch_lyrics(t.id, 'LRC')
+        if lrc:
+            return {'lrc': lrc, 'diff': round(diff, 2), 'trackId': track_meta(t)['trackId']}
+    return {'lrc': ''}
+
+
 def parse_link(url):
     """Ссылка Яндекс.Музыки -> ('track', id) | ('album', id) | ('user', логин,
     номер) | ('playlist', код). Не она — None."""
@@ -715,6 +742,10 @@ def main():
             out = do_lyrics(args[1], args[2]) if len(args) > 2 else do_lyrics('', args[1])
         elif mode == 'lyrics_id':
             out = {'lyrics': fetch_lyrics(args[1])}
+        elif mode == 'lrc':
+            out = {'lrc': fetch_lyrics(args[1], 'LRC')}
+        elif mode == 'song_lrc':
+            out = do_song_lrc(*(args[1:4] + [''] * 3)[:3])
         elif mode == 'song_lyrics':
             out = do_song_lyrics(*(args[1:5] + [''] * 4)[:4])
         elif mode == 'playlist':

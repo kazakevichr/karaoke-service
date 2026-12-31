@@ -179,7 +179,9 @@
         <div class="fld"><label class="f">Название</label><input type="text" id="eTitle" style="width:260px"></div>
         <div class="fld"><label class="f">Исполнитель</label><input type="text" id="eArtist" style="width:230px"></div>
         <div class="fld"><label class="f">Альбом</label><input type="text" id="eAlbum" style="width:230px"></div>
-        <div class="fld"><label class="f">Припев с (сек)</label><input type="number" id="eHook" min="0" step="1" value="0"></div>
+        <div class="fld"><label class="f">Припев с (сек)</label><input type="number" id="eHook" min="0" step="any" value="0"></div>
+        <div class="fld"><label class="f">Слова с (сек)</label><input type="number" id="eWords" min="0" step="any"></div>
+        <div class="fld"><label class="f">Распевка с (сек)</label><input type="number" id="eVocal" min="0" step="any"></div>
       </div>
       <div class="row">
         <div class="fld">
@@ -260,11 +262,21 @@
   <div class="bar">
     <button class="sec" id="btnBack">← К банку треков</button>
     <button id="btnPlay">▶</button>
-    <button class="sec" id="btnHook">↻ Припев</button>
-    <button class="sec" id="btnStart">⏮ С начала</button>
+    <button class="sec" id="btnHook">Припев</button>
+    <button class="sec" id="btnWords">Со слов</button>
+    <button class="sec" id="btnVocal">С распевки</button>
+    <button class="sec" id="btnStart">С начала</button>
     <span class="time" id="tCur">0:00</span>
     <div class="prog" id="prog"><div class="fill" id="fill"></div></div>
     <span class="time" id="tDur">0:00</span>
+  </div>
+  <div class="bar">
+    <span class="time">Остановитесь в нужном месте и запомните его:</span>
+    <button class="sec" id="markHook">Здесь припев</button>
+    <button class="sec" id="markWords">Здесь слова</button>
+    <button class="sec" id="markVocal">Здесь распевка</button>
+    <button class="sec" id="markReset" title="Слова и распевку программа снова найдёт сама">Сбросить слова и распевку</button>
+    <span class="time" id="markStatus"></span>
   </div>
 </div>
 
@@ -336,6 +348,7 @@
 </div>
 
 <script src="/shared.js"></script>
+<script src="/cues.js"></script>
 <script>
 /* Вход — общий, на /login: без входа или без права вести банк сервер
    сюда не пускает. Ведущему с этим правом недоступны только «Ведущие». */
@@ -348,7 +361,7 @@ $('btnLogout').onclick = async () => {
 async function apiSaveTrackMeta(t){
   const r=await fetch('/api/tracks/'+encodeURIComponent(t.id), { method:'PUT', headers:{'Content-Type':'application/json'},
     body: JSON.stringify({ title:t.title, artist:t.artist, album:t.album, hook:t.hook, lyrics:t.lyrics,
-      lines:t.lines, syncPct:t.syncPct, draft:!!t.draft, categories:t.categories, createdAt:t.createdAt }) });
+      lines:t.lines, syncPct:t.syncPct, draft:!!t.draft, cues:t.cues||{}, categories:t.categories, createdAt:t.createdAt }) });
   if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error || 'Не удалось сохранить трек на сервере');
   return r.json();
 }
@@ -560,15 +573,20 @@ $('btnAddCategory').onclick=()=>{
   say('eStatus', `Категория «${name}» добавлена ✓`);
 };
 $('btnNewTrack').onclick=()=>{ editing=null; ensureEditing();
-  $('eTitle').value=''; $('eArtist').value=''; $('eAlbum').value=''; $('eHook').value=0; $('eLyrics').value='';
+  $('eTitle').value=''; $('eArtist').value=''; $('eAlbum').value=''; $('eHook').value=0; showCues({}); $('eLyrics').value='';
   $('eAudio').value=''; $('ePhoto').value=''; $('eAudioQuery').value='';
   $('eSpotifyQuery').value=''; $('spotifyResults').style.display='none'; $('spotifyResults').innerHTML='';
   updateFileStatus(); renderEditorCategories(editing);
   say('eStatus','Новый трек — загрузите аудио или найдите трек на Spotify'); renderLib(); };
+// Пусто — программа находит место сама, найденное видно серым.
+function showCues(t){
+  const auto=Cues.trackCues({ ...t, cues:{} }), own=t.cues||{};
+  [['eWords','words'],['eVocal','vocal']].forEach(([id,k])=>{ $(id).value=own[k]||''; $(id).placeholder=auto[k]!=null ? String(auto[k]) : 'нет'; });
+}
 function loadEditor(t){
   editing=t;
   $('eTitle').value=t.title||''; $('eArtist').value=t.artist||''; $('eAlbum').value=t.album||'';
-  $('eHook').value=t.hook||0; $('eLyrics').value=t.lyrics||'';
+  $('eHook').value=t.hook||0; showCues(t); $('eLyrics').value=t.lyrics||'';
   $('eAudio').value=''; $('ePhoto').value='';
   $('eAudioQuery').value=`${t.artist||''} ${t.title||''}`.trim();
   $('eSpotifyQuery').value=''; $('spotifyResults').style.display='none'; $('spotifyResults').innerHTML='';
@@ -663,6 +681,7 @@ function collectEditor(){
   ensureEditing();
   editing.title=$('eTitle').value; editing.artist=$('eArtist').value; editing.album=$('eAlbum').value;
   editing.hook=+$('eHook').value||0; editing.lyrics=$('eLyrics').value;
+  editing.cues={ words:+$('eWords').value||0, vocal:+$('eVocal').value||0 };
   return editing;
 }
 $('btnSaveTrack').onclick=async()=>{
@@ -697,9 +716,24 @@ $('btnPreview').onclick=()=>{ const t=collectEditor();
   openTrack(t); };
 
 /* ========== ПРЕДПРОСЛУШКА ========== */
+const cues=Cues.cueButtons(audio);
+let playing=null;
+/* Место запоминается сразу: послушали, нажали, играет дальше. */
+async function markPlace(fields, name){
+  if(!playing) return;
+  say('markStatus','Сохраняю…');
+  try{ playing=await apiPatchTrack(playing.id, fields); cues.set(playing); say('markStatus', name); }
+  catch(e){ say('markStatus','Не сохранилось: '+e.message, true); }
+}
+const here=()=>Math.round(audio.currentTime*10)/10;
+$('markHook').onclick=()=>{ const s=here(); markPlace({ hook:s }, 'Припев с '+fmt(s)); };
+$('markWords').onclick=()=>{ const s=here(); markPlace({ cues:{ ...playing.cues, words:s } }, 'Слова с '+fmt(s)); };
+$('markVocal').onclick=()=>{ const s=here(); markPlace({ cues:{ ...playing.cues, vocal:s } }, 'Распевка с '+fmt(s)); };
+$('markReset').onclick=()=>markPlace({ cues:{} }, 'Слова и распевку программа найдёт сама');
 function openTrack(t){
   show('vPlay');
-  lines=t.lines||[]; lastActive=-1;
+  playing=t; cues.set(t); $('markStatus').textContent='';
+  lines=Cues.tidyLines(t.lines); lastActive=-1;
   $('zTitle').textContent=t.title||''; $('zArtist').textContent=t.artist||'';
   $('zBadge').textContent='';
   if(curPhotoURL){ URL.revokeObjectURL(curPhotoURL); curPhotoURL=null; }
@@ -710,25 +744,20 @@ function openTrack(t){
   if(t.audio instanceof Blob){ curURL=URL.createObjectURL(t.audio); audio.src=curURL; }
   else { audio.src=t.audioUrl||''; }
   renderLines();
-  const hook=+t.hook||0;
   audio.addEventListener('loadedmetadata', function once(){
     audio.removeEventListener('loadedmetadata', once);
-    audio.currentTime=hook; audio.play(); $('btnPlay').textContent='⏸';
+    audio.currentTime=cues.first(); audio.play(); $('btnPlay').textContent='⏸';
   });
 }
 $('btnBack').onclick=()=>{
   audio.pause(); $('btnPlay').textContent='▶';
   show('vLib'); renderLib();
 };
-$('btnHook').onclick=()=>{ audio.currentTime=window.__hook||0; audio.play(); $('btnPlay').textContent='⏸'; };
-$('btnStart').onclick=()=>{ audio.currentTime=0; audio.play(); $('btnPlay').textContent='⏸'; };
 $('btnPlay').onclick=()=>{ if(audio.paused){audio.play();$('btnPlay').textContent='⏸';} else {audio.pause();$('btnPlay').textContent='▶';} };
 $('prog').onclick=e=>{ const r=$('prog').getBoundingClientRect(); audio.currentTime=((e.clientX-r.left)/r.width)*audio.duration; };
 document.addEventListener('keydown', e=>{
   if(syncMode || !$('vPlay').classList.contains('on')) return;
   if(e.code==='Escape') $('btnBack').click();
-  if(e.code==='KeyR') $('btnHook').click();
-  if(e.code==='KeyS') $('btnStart').click();
   if(e.code==='Space'){ e.preventDefault(); $('btnPlay').click(); }
 });
 
@@ -777,6 +806,7 @@ audio.addEventListener('timeupdate', ()=>{
 });
 audio.addEventListener('loadedmetadata', ()=>$('tDur').textContent=fmt(audio.duration));
 audio.addEventListener('ended', ()=>$('btnPlay').textContent='▶');
+audio.addEventListener('play', ()=>$('btnPlay').textContent='⏸');
 window.addEventListener('resize', ()=>positionTrack(lastActive<0?0:lastActive));
 
 /* ========== МАССОВАЯ ЗАГРУЗКА ========== */
@@ -1096,6 +1126,11 @@ async function findLyrics(row, found, artist, title, src){
       if(r.ok) ({ own, variants }=await r.json());
     }catch(e){ /* текст необязателен */ }
   }
+  if(found && !row.file){
+    // Музыка взята из той же записи — её готовая разметка точнее распознавания.
+    const timed=await yandexLines({ ym:found.trackId }).catch(()=>null);
+    if(timed) return timed;
+  }
   if(own.trim()){
     setRow(row,'load','синхронизирую текст…');
     // Синхрон не удался — текст всё равно сохранится, досинхронизируете вручную.
@@ -1206,6 +1241,8 @@ $('btnBatchFiles').onclick=()=>pickFiles(true, files=>{
 const hasText=t=>!!(t.lyrics&&t.lyrics.trim()), hasSync=t=>!!(t.lines&&t.lines.length);
 const COVER=/karaoke|караоке|tribute|\bcover|кавер|made famous|in the style of|originally performed|hitstars|^the singles$|^amy sia$|^lilliana$/i;
 const FIXES=[
+  { name:'Слова размечены на слух, можно взять готовую разметку Яндекса', note:'точнее и бесплатно; где её нет, останется прежняя', button:'Взять готовую',
+    pick:t=>t.audioUrl && hasText(t) && !(t.syncPct>=100), run:fixTimed },
   { name:'Слова идут не в такт', note:'распознаю заново, примерно 2–4 цента за песню', button:'Исправить все',
     pick:t=>t.audioUrl && hasText(t) && !t.draft && (!hasSync(t) || (t.syncPct!=null && t.syncPct<SYNC_OK)), run:fixSync },
   { name:'Нет текста', note:'поищу у других записей, а не найду — запишу на слух, примерно 2–4 цента за песню', button:'Найти текст',
@@ -1314,13 +1351,17 @@ function align(ww, ll, duration){
     else if(dp[i-1][j]>=dp[i][j-1]) i--; else j--; }
   const known=times.map((t,k)=>t?k:-1).filter(k=>k>=0);
   if(!known.length){ const step=(duration||180)/m; times.forEach((_,k)=>times[k]={start:k*step,end:(k+1)*step}); }
-  else for(let k=0;k<m;k++){
-    if(times[k]) continue;
-    const prev=known.filter(x=>x<k).pop(), next=known.find(x=>x>k);
-    if(prev===undefined){ const t=times[next].start*(k+1)/(next+1); times[k]={start:t,end:t+.3}; }
-    else if(next===undefined){ const t=times[prev].end+(k-prev)*.35; times[k]={start:t,end:t+.3}; }
-    else { const a=times[prev].end,b=times[next].start,f=(k-prev)/(next-prev),g=(k+1-prev)/(next-prev);
-      times[k]={start:a+(b-a)*f,end:a+(b-a)*g}; }
+  else {
+    // Нераспознанные слова ставим рядом с соседями по строке, а не размазываем
+    // по проигрышу (правила — в cues.js).
+    const sure=Cues.dropStray(times, known), first=sure[0], last=sure[sure.length-1];
+    const W=B.map((b,k)=>({ li:b.li, ...(k>=first && times[k] || { start:0, end:.3 }) }));
+    sure.forEach((k,i)=>{ const next=sure[i+1]; if(next>k+1) Cues.spread(W, k+1, next-1, W[k].end, Math.max(W[k].end, W[next].start)); });
+    for(let k=last+1;k<m;k++){ W[k].start=W[last].end+(k-last)*.35; W[k].end=W[k].start+.3; }
+    if(first>0 && W[first].end-W[first].start>1.5) W[first].start=W[first].end-.6;
+    Cues.squeeze(W);
+    Cues.lead(W, first, W[first].start);
+    W.forEach((w,k)=>times[k]=w);
   }
   B.forEach((b,k)=>{ const w=ll[b.li].words[b.wi]; w.start=times[k].start; w.end=times[k].end; });
   ll.forEach(ln=>{ ln.start=ln.words[0].start; ln.end=ln.words[ln.words.length-1].end; });
@@ -1371,7 +1412,7 @@ const matchText=(heard, lyrics)=>fitLyrics(heard, lyrics).syncPct;
 const hookCache=new WeakMap();
 function findHook(lines){
   if(!lines || !lines.length) return 0;
-  if(!hookCache.has(lines)) hookCache.set(lines, computeHook(lines));
+  if(!hookCache.has(lines)) hookCache.set(lines, computeHook(Cues.tidyLines(lines)));
   return hookCache.get(lines);
 }
 function computeHook(lines){
@@ -1414,6 +1455,61 @@ function draftLyrics(heard){
   });
   const lines=out.filter((l,i)=>!(i>1 && l===out[i-1] && l===out[i-2]));
   return lines.join(' ').split(' ').length>=15 ? lines.join('\n') : '';
+}
+/* ---- Готовая разметка Яндекса ----
+   Время там у каждой строки, слова внутри строки делим по длине — так же, как
+   при ручной разметке. */
+function timeLine(ln, st, en){
+  ln.start=st; ln.end=en;
+  const total=ln.words.reduce((s,w)=>s+w.w.length+1,0); let acc=st;
+  ln.words.forEach(w=>{ const dur=(en-st)*((w.w.length+1)/total); w.start=acc; w.end=acc+dur; acc+=dur; });
+}
+function parseLrc(text){
+  const rows=[];
+  String(text||'').split('\n').forEach(s=>{
+    const m=s.match(/^\s*\[(\d+):(\d+(?:[.:]\d+)?)\]\s*(.*)$/);
+    if(m) rows.push({ at:+m[1]*60 + +m[2].replace(':','.'), text:m[3].trim() });
+  });
+  const out=[];
+  rows.forEach((r,i)=>{
+    const [ln]=r.text ? parseLyrics(r.text) : []; if(!ln || !ln.words.length) return;
+    const next=rows[i+1] ? rows[i+1].at : Infinity;
+    timeLine(ln, r.at, Math.max(r.at+.3, Math.min(next, r.at+Math.max(4, ln.text.length*.22)))); out.push(ln);
+  });
+  return out;
+}
+async function yandexLines(query){
+  const r=await fetch('/api/track-lrc?'+new URLSearchParams(query));
+  if(!r.ok) throw new Error((await r.json().catch(()=>({}))).error || 'Яндекс не ответил');
+  const d=await r.json(), lines=parseLrc(d.lrc);
+  return lines.length>=4 ? { lyrics:lines.map(l=>l.text).join('\n'), lines, syncPct:100, diff:d.diff } : null;
+}
+const audioLength=url=>new Promise((ok,fail)=>{ const a=new Audio(); a.preload='metadata';
+  a.onloadedmetadata=()=>ok(a.duration); a.onerror=()=>fail(new Error('музыка не открылась')); a.src=url; });
+/* Та ли это запись: одни и те же строки должны начинаться с одним и тем же
+   сдвигом. Возвращает сдвиг в секундах или null, если записи разные. */
+function lineShift(ya, own){
+  const L=Cues.tidyLines(own).map(l=>({ n:norm2(l.text||l.words.map(w=>w.w).join(' ')), at:l.start }));
+  const shifts=[]; let from=0;
+  ya.forEach(l=>{
+    const n=norm2(l.text), i=n.length>7 ? L.findIndex((x,k)=>k>=from && k<from+12 && x.n===n) : -1;
+    if(i>=0){ shifts.push(L[i].at-l.start); from=i+1; }
+  });
+  if(shifts.length<4) return null;
+  shifts.sort((a,b)=>a-b);
+  const mid=shifts[shifts.length>>1], near=shifts.filter(s=>Math.abs(s-mid)<=1).length;
+  return near>=shifts.length*.6 ? mid : null;
+}
+async function fixTimed(t){
+  const ya=await yandexLines({ artist:t.artist, title:strip(t.title), duration:await audioLength(t.audioUrl) });
+  if(!ya) return ['bad','готовой разметки нет, осталась прежняя'];
+  const shift=lineShift(ya.lines, t.lines||[]);
+  // Своя разметка слишком плоха для сверки — верим длине записи до секунды.
+  if(shift==null && !(ya.diff<=1 && !(t.syncPct>=SYNC_OK))) return ['bad','в Яндексе другая запись, осталась прежняя'];
+  if(shift!=null && Math.abs(shift)>.7) ya.lines.forEach(l=>timeLine(l, Math.max(0,l.start+shift), Math.max(.3,l.end+shift)));
+  const hook=findHook(ya.lines);                                    // припев, отмеченный руками, не трогаем
+  await apiPatchTrack(t.id, { lyrics:ya.lyrics, lines:ya.lines, syncPct:100, draft:false, ...(hook && (!(+t.hook>0) || t.hook===findHook(t.lines)) ? { hook } : {}) });
+  return ['ok', `${t.syncPct==null?'не было':t.syncPct+'%'} → точная разметка`];
 }
 async function runAutoSync(){
   const t=collectEditor();
@@ -1522,9 +1618,7 @@ function finishSync(){
     const st=syncTimes[i];
     const nx=syncTimes[i+1];
     const en=nx!=null?nx:st+Math.max(2,ln.text.length*.09);
-    ln.start=st; ln.end=en;
-    const total=ln.words.reduce((s,w)=>s+w.w.length+1,0); let acc=st;
-    ln.words.forEach(w=>{ const dur=(en-st)*((w.w.length+1)/total); w.start=acc; w.end=acc+dur; acc+=dur; });
+    timeLine(ln, st, en);
   });
   if(editing){ editing.lines=syncLines; editing.syncPct=100; }
   exitSync(); say('eStatus','Синхронизация сохранена ✓ Нажмите «Сохранить в банк»');

@@ -29,6 +29,9 @@
         <button id="btnSavedGames">Сохранённые игры</button>
         <button id="btnToSetup">Настройка раундов</button>
         <hr>
+        <div class="fld" id="startBox"><label class="f" for="startFrom">Включать песни</label>
+          <select id="startFrom"><option value="hook">с припева</option><option value="words">со слов</option><option value="vocal">с распевки, если она есть</option><option value="start">с начала</option></select></div>
+        <hr>
         <button id="btnResetPlayed">Начать раунд заново</button>
         <button id="btnFullG">Во весь экран</button>
         <button id="btnOffline" title="Игры, сохранённые на этом компьютере">Играть без интернета</button>
@@ -66,6 +69,8 @@
     <button class="sec" id="btnBack">К числам</button>
     <button class="sec" id="btnPlay">Пауза</button>
     <button class="gh" id="btnHook">Припев</button>
+    <button class="gh" id="btnWords">Со слов</button>
+    <button class="gh" id="btnVocal">С распевки</button>
     <button class="gh" id="btnStart">С начала</button>
     <div class="prog" id="prog"><div class="fill" id="fill"></div></div>
     <span class="time"><span id="tCur">0:00</span> из <span id="tDur">0:00</span></span>
@@ -145,6 +150,7 @@
 <audio id="audio"></audio>
 
 <script src="/shared.js"></script>
+<script src="/cues.js"></script>
 <script src="/license-key.js"></script>
 <script src="/offline-store.js"></script>
 <script src="/blanks-core.js"></script>
@@ -244,7 +250,10 @@ $('btnLogout').onclick = async () => { await fetch('/api/logout', { method:'POST
 function toggleFull(){ if(!document.fullscreenElement) document.documentElement.requestFullscreen(); else document.exitFullscreen(); }
 $('btnFullG').onclick=toggleFull; $('btnFullP').onclick=toggleFull;
 // «Ещё»: открыть по кнопке, закрыть нажатием куда угодно.
-document.addEventListener('click', e=>$('more').classList.toggle('on', !!e.target.closest('#btnMore') && !$('more').classList.contains('on')));
+document.addEventListener('click', e=>{
+  if(e.target.closest('#startBox')) return;
+  $('more').classList.toggle('on', !!e.target.closest('#btnMore') && !$('more').classList.contains('on'));
+});
 
 /* ========== ПЛЕЕР ==========
    Трек НЕ обрывается при выходе на сетку — играет в фоне, пока его явно не
@@ -252,14 +261,15 @@ document.addEventListener('click', e=>$('more').classList.toggle('on', !!e.targe
    не откроют другой трек. Повторное открытие ТОГО ЖЕ трека (например, чтобы
    просто посмотреть текст ещё раз) не перезапускает его с начала — плеер
    просто снова показывается в текущей позиции воспроизведения. */
-let lines=[], lastActive=-1, currentTrackId=null, currentHook=0, currentNumber=0;
+let lines=[], lastActive=-1, currentTrackId=null, currentNumber=0;
+const cues=Cues.cueButtons(audio, 'startFrom');
 function openTrack(t, number){
   const isSame = currentTrackId===t.id;
   show('vPlay');
   if(!isSame){
     currentTrackId=t.id;
-    currentHook=+t.hook||0;
-    lines=t.lines||[]; lastActive=-1;
+    cues.set(t);
+    lines=Cues.tidyLines(t.lines); lastActive=-1;
     $('zTitle').textContent=t.title||''; $('zArtist').textContent=t.artist||'';
     const len=(t.title||'').length;
     $('zTitle').className='title'+(len>34?' s':len>16?' m':'');
@@ -269,7 +279,7 @@ function openTrack(t, number){
     renderLines();
     audio.addEventListener('loadedmetadata', function once(){
       audio.removeEventListener('loadedmetadata', once);
-      audio.currentTime=currentHook; audio.play();
+      audio.currentTime=cues.first(); audio.play();
     });
   }
   updateMiniPlayer();
@@ -285,15 +295,11 @@ const show = v => ['vGrid','vPlay'].forEach(x=>$(x).classList.toggle('on', x===v
 $('btnBack').onclick=()=>{
   show('vGrid'); renderGrid(); updateMiniPlayer(); watch.celebrate();
 };
-$('btnHook').onclick=()=>{ audio.currentTime=currentHook; audio.play(); };
-$('btnStart').onclick=()=>{ audio.currentTime=0; audio.play(); };
 $('btnPlay').onclick=()=>{ if(audio.paused) audio.play(); else audio.pause(); };
 ['prog','miniProg'].forEach(id=>$(id).onclick=e=>{ const r=$(id).getBoundingClientRect(); if(audio.duration) audio.currentTime=((e.clientX-r.left)/r.width)*audio.duration; });
 document.addEventListener('keydown', e=>{
   if(!$('vPlay').classList.contains('on')) return;
   if(e.code==='Escape') $('btnBack').click();
-  if(e.code==='KeyR') $('btnHook').click();
-  if(e.code==='KeyS') $('btnStart').click();
   if(e.code==='Space'){ e.preventDefault(); $('btnPlay').click(); }
 });
 

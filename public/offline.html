@@ -72,12 +72,16 @@
     <button class="gh" id="btnUndo">Отменить песню</button>
     <div class="sp"></div>
     <span class="status" id="gStatus"></span>
+    <button class="sec" id="btnRace" title="Конкурс голосом. На время гонки нужен интернет">Гонка</button>
     <button class="sec" id="btnCrazy">Crazy-меню</button>
     <button class="sec" id="btnWatch">Все бланки</button>
     <div class="more" id="more">
       <button class="gh" id="btnMore" aria-haspopup="true">Ещё</button>
       <div class="more-list">
         <button id="btnBlanks">Бланки для участников</button>
+        <hr>
+        <div class="fld" id="startBox"><label class="f" for="startFrom">Включать песни</label>
+          <select id="startFrom"><option value="hook">с припева</option><option value="words">со слов</option><option value="vocal">с распевки, если она есть</option><option value="start">с начала</option></select></div>
         <hr>
         <button id="btnResetPlayed">Начать раунд заново</button>
         <div class="fld" id="sizeBox"><label class="f">Песен в раунде, не больше <span id="maxCells"></span></label>
@@ -116,6 +120,8 @@
     <button class="sec" id="btnBack">К числам</button>
     <button class="sec" id="btnPlay">Пауза</button>
     <button class="gh" id="btnHook">Припев</button>
+    <button class="gh" id="btnWords">Со слов</button>
+    <button class="gh" id="btnVocal">С распевки</button>
     <button class="gh" id="btnStart">С начала</button>
     <div class="prog" id="prog"><div class="fill" id="fill"></div></div>
     <span class="time"><span id="tCur">0:00</span> из <span id="tDur">0:00</span></span>
@@ -170,6 +176,7 @@
 
 <script src="/license-key.js"></script>
 <script src="/offline-store.js"></script>
+<script src="/cues.js"></script>
 <script src="/blanks-core.js"></script>
 <script src="/blanks-watch.js"></script>
 <script src="/crazy-menu.js"></script>
@@ -441,15 +448,17 @@ function startGame(GAME){
   $('btnFullG').onclick=toggleFull; $('btnFullP').onclick=toggleFull;
   // «Ещё»: открыть по кнопке, закрыть нажатием куда угодно, кроме поля внутри.
   document.addEventListener('click', e=>{
-    if(e.target.closest('#sizeBox') && !e.target.closest('button')) return;
+    if(e.target.closest('#startBox') || (e.target.closest('#sizeBox') && !e.target.closest('button'))) return;
     $('more').classList.toggle('on', !!e.target.closest('#btnMore') && !$('more').classList.contains('on'));
   });
 
   /* ========== ПЛЕЕР ========== */
   let lines=[], lastActive=-1;
+  const cues=Cues.cueButtons(audio, 'startFrom');
   function openTrack(t, number){
     show('vPlay');
-    lines=t.lines||[]; lastActive=-1;
+    cues.set(t);
+    lines=Cues.tidyLines(t.lines); lastActive=-1;
     currentTrackId = t.id || null;
     $('zTitle').textContent=t.title||''; $('zArtist').textContent=t.artist||'';
     const len=(t.title||'').length;
@@ -458,10 +467,9 @@ function startGame(GAME){
     currentNumber=number||0;
     audio.src = t.audioFile || '';
     renderLines();
-    const hook=+t.hook||0; window.__hook=hook;
     audio.addEventListener('loadedmetadata', function once(){
       audio.removeEventListener('loadedmetadata', once);
-      audio.currentTime=hook; audio.play().catch(()=>{});
+      audio.currentTime=cues.first(); audio.play().catch(()=>{});
     });
     if(number){
       const r=activeRound();
@@ -476,15 +484,11 @@ function startGame(GAME){
      audio.pause(), из-за чего оффлайн-версия вела себя не так, как онлайн:
      там мини-плеер появился позже и в шаблон его не перенесли. */
   $('btnBack').onclick=()=>{ show('vGrid'); renderGrid(); updateMiniPlayer(); watch.celebrate(); };
-  $('btnHook').onclick=()=>{ audio.currentTime=window.__hook||0; audio.play().catch(()=>{}); };
-  $('btnStart').onclick=()=>{ audio.currentTime=0; audio.play().catch(()=>{}); };
   $('btnPlay').onclick=()=>{ if(audio.paused) audio.play().catch(()=>{}); else audio.pause(); };
   ['prog','miniProg'].forEach(id=>$(id).onclick=e=>{ const r=$(id).getBoundingClientRect(); if(audio.duration) audio.currentTime=((e.clientX-r.left)/r.width)*audio.duration; });
   document.addEventListener('keydown', e=>{
     if (!$('vPlay').classList.contains('on')) return;
     if(e.code==='Escape') $('btnBack').click();
-    if(e.code==='KeyR') $('btnHook').click();
-    if(e.code==='KeyS') $('btnStart').click();
     if(e.code==='Space'){ e.preventDefault(); $('btnPlay').click(); }
   });
 
@@ -670,6 +674,23 @@ function startGame(GAME){
     toGrid: text => { show('vGrid'); renderGrid(); if(text) say('gStatus', text); watch.celebrate(); },
   });
   $('btnCrazy').onclick = () => crazy.open();
+
+  /* ========== ГОНКА БОЧОНКОВ ==========
+     Единственное, чему нужен интернет: телефоны гостей шлют громкость на
+     сервер. Хватает раздачи с телефона на время конкурса, песни при этом
+     играют с этого компьютера, как и играли. */
+  let race = null;
+  $('btnRace').onclick = async () => {
+    const noNet = 'Для гонки нужен интернет: раздайте его с телефона и нажмите «Гонка» ещё раз';
+    if(!navigator.onLine) return say('gStatus', noNet, true);
+    try{ if(!race) await Promise.all(['/vendor/qrcode.js', '/race-host.js'].map(loadScript)); }
+    catch(e){ return say('gStatus', noNet, true); }
+    race = race || MBRace.create({
+      pauseMusic: () => audio.pause(),
+      setBlanksQr: url => { try { localStorage.setItem(designKey, JSON.stringify(Object.assign(blanksDesign(), { qrUrl: url }))); } catch(e) {} },
+    });
+    race.open();
+  };
 
   function updateBlanksInfo(){
     const players = Math.max(1, Math.min(300, +$('bnCount').value || 1));
