@@ -1378,19 +1378,18 @@ app.get('/api/search-track', requireBank, async (req, res) => {
   }
 });
 
-/* Один трек под «исполнитель — название» для массовой загрузки: метаданные,
-   обложка и текст — всё с ОДНОГО и того же трека Яндекс.Музыки, и это не
-   кавер. Аудио потом качается по его trackId (/api/fetch-audio?ym=…), чтобы
-   не искать заново и не получить другую запись. Если оригинала нет —
-   404 с понятной причиной, а не первый попавшийся кавер. */
+/* Одна строка списка массовой загрузки — как её прислали: с номером,
+   кавычками, в любом порядке сторон (разбор — в scripts/ym_lookup.py).
+   Метаданные, обложка и текст — всё с ОДНОГО и того же трека Яндекс.Музыки.
+   Если совпало не всё, трек сами не выбираем: status 'choose' и варианты,
+   решает человек — иначе в банк попадают каверы под чужим именем. Аудио
+   потом качается по trackId (/api/fetch-audio?ym=…), без нового поиска. */
 app.get('/api/match-track', requireBank, async (req, res) => {
-  const artist = (req.query.artist || '').trim();
-  const title = (req.query.title || '').trim();
-  if (!title) return res.status(400).json({ error: 'Нужно название трека' });
+  const line = (req.query.line || '').trim().slice(0, 300);
+  if (!line) return res.status(400).json({ error: req.query.title ? 'страница устарела — обновите её' : 'Пустая строка' });
   try {
-    const result = await runYandexScript('match', artist, title);
-    if (result.track) return res.json({ track: result.track });
-    if (result.notFound) return res.status(404).json({ error: result.error, coversOnly: !!result.coversOnly });
+    const result = await runYandexScript('line', line);
+    if (result.status) return res.json(result);
     return res.status(502).json({ error: 'Яндекс.Музыка недоступна: ' + (result.error || 'нет ответа') });
   } catch (e) {
     console.error(e);
@@ -1826,7 +1825,7 @@ app.get('/api/fetch-audio', requireBank, async (req, res) => {
   const q = (req.query.q || '').trim();
   const ymId = (req.query.ym || '').trim();
 
-  // Конкретный трек Яндекс.Музыки, уже выбранный /api/match-track: качаем
+  // Конкретный трек Яндекс.Музыки, выбранный в массовой загрузке: качаем
   // именно его, без нового поиска и без YouTube — иначе можно получить
   // другую запись, чем та, чьё название и текст записаны в банк.
   if (ymId) {

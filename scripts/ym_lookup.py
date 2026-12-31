@@ -9,7 +9,7 @@
 
 Использование:
     python3 ym_lookup.py search "<текстовый запрос>"
-    python3 ym_lookup.py match "<исполнитель>" "<название>"
+    python3 ym_lookup.py line "<строка списка как есть>"
     python3 ym_lookup.py lyrics "<исполнитель>" "<название>"
     python3 ym_lookup.py lyrics_id "<id трека>"
     python3 ym_lookup.py download "<текстовый запрос>" "<путь .mp3>"
@@ -23,7 +23,8 @@ Jennifer Lopez и т.д.) оригиналов в Яндекс.Музыке не
 каверы, караоке и «tribute»-сборники, и именно они стоят первыми в выдаче.
 Брать первый результат — значит записать в банк кавер под чужим именем и с
 чужим текстом. Поэтому трек выбирается по совпадению исполнителя и названия,
-а каверы и караоке отсеиваются; если подходящего нет — честное «не нашли».
+а каверы и караоке отсеиваются. Если уверенности нет, сами ничего не берём —
+отдаём варианты, а выбирает человек.
 
 Токен (YANDEX_MUSIC_TOKEN) нужен для текстов песен: без входа Яндекс текст
 не отдаёт.
@@ -91,23 +92,94 @@ def similar(a, b):
     return difflib.SequenceMatcher(None, a, b).ratio()
 
 
+# Слова, которые в списках то пишут, то нет: «Пламя» и «ВИА Пламя» — одно.
+GROUP_WORDS = {key(w) for w in ('виа', 'группа', 'гр', 'ансамбль', 'певица', 'певец', 'dj', 'the')}
+JOIN_WORDS = {key(w) for w in ('и', 'and', 'feat', 'ft', 'vs')}
+
+
+def words(s):
+    """Слова строки в виде для сравнения; «5 минут» и «пять минут» — одно."""
+    out = []
+    for w in re.findall(r"[^\W_]+(?:['’.][^\W_]+)*", (s or '').lower()):
+        k = key(NUMBERS.get(w, w))
+        if k:
+            out.append(SAME_WORDS.get(k, k))
+    return out
+
+
+NUMBERS = {
+    '1': 'один', '2': 'два', '3': 'три', '4': 'четыре', '5': 'пять', '6': 'шесть', '7': 'семь',
+    '8': 'восемь', '9': 'девять', '10': 'десять', '12': 'двенадцать', '20': 'двадцать', '100': 'сто',
+}
+SAME_WORDS = {key('песенка'): key('песня')}
+
+
 def split_artists(s):
-    parts = re.split(r'\s*(?:,|&|\+|/|\bfeat\.?|\bft\.?|\bx\b|\bи\b|\band\b|\bvs\.?)\s*', s or '', flags=re.I)
-    return [p for p in (key(p) for p in parts) if p]
+    parts = re.split(r'\s*(?:,|;|&|\+|/|\bfeat\.?|\bft\.?|\bx\b|\bи\b|\band\b|\bvs\.?)\s*', s or '', flags=re.I)
+    return [p for p in parts if key(p)]
 
 
-def artist_matches(wanted, names):
-    """Хотя бы один из названных исполнителей есть у трека."""
-    want = split_artists(wanted)
-    if not want:
+def name_words(s):
+    found = [w for w in words(s) if w not in JOIN_WORDS]
+    return [w for w in found if w not in GROUP_WORDS] or found
+
+
+def same_word(a, b):
+    if a == b:
         return True
-    have = [key(n) for n in names if n]
-    whole = key(', '.join(names))
-    for w in want:
-        for h in have + [whole]:
-            if similar(w, h) >= 0.82 or (len(w) >= 4 and (w in h or h in w)):
-                return True
-    return False
+    if len(a) == 1 or len(b) == 1:  # «Л. Гурченко»
+        return a[0] == b[0]
+    return len(a) >= 4 and len(b) >= 4 and similar(a, b) >= 0.85
+
+
+def is_subset(small, big):
+    """Все слова одного имени есть в другом (одних инициалов мало)."""
+    return (any(len(w) > 2 for w in small)
+            and all(any(same_word(w, v) for v in big) for w in small)
+            and any(len(w) > 1 and any(len(v) > 1 and same_word(w, v) for v in big) for w in small))
+
+
+def artist_level(wanted, names):
+    """2 — тот же исполнитель, 1 — похоже, но не уверены, 0 — другой.
+    «Похоже» — это латиница с лишним словом: «ABBA» и «ABBA Stars», «Sia» и
+    «Amy Sia» — чужие записи под знакомым именем, такое подтверждает человек.
+    У русских имён лишнее слово — обычно просто имя: «Гурченко»."""
+    level = 0
+    pairs = [(wanted, n) for n in names] + [(wanted, ' '.join(names))]
+    pairs += [(w, n) for w in split_artists(wanted) for n in names]
+    for w, n in pairs:
+        a, b = name_words(w), name_words(n)
+        if not a or not b:
+            continue
+        if sorted(a) == sorted(b) or similar(''.join(a), ''.join(b)) >= 0.88:
+            return 2
+        if is_subset(a, b) or is_subset(b, a):
+            if re.search('[а-яё]', w.lower()) or re.search('[а-яё]', n.lower()):
+                return 2
+            level = 1
+    return level
+
+
+def title_similarity(wanted, t):
+    want = ''.join(words(strip_title(wanted)))
+    return max(similar(want, ''.join(words(x))) for x in (strip_title(t.title), t.version or ''))
+
+
+def title_level(wanted, t):
+    """3 — то же название, 2 — почти то же, 1 — одно внутри другого, 0 — другое."""
+    want = ''.join(words(strip_title(wanted)))
+    if not want:
+        return 0
+    have = ''.join(words(strip_title(t.title)))
+    # Второе название Яндекс кладёт в «версию»: «Зима» (Потолок ледяной).
+    sim = title_similarity(wanted, t)
+    if sim == 1.0:
+        return 3
+    if sim >= 0.85:
+        return 2
+    if min(len(want), len(have)) >= 5 and (want in have or have in want):
+        return 1
+    return 0
 
 
 # Признаки кавера, караоке и минусовки. Ищем в названии, версии, имени
@@ -140,7 +212,10 @@ def track_text(t):
 
 
 def is_cover(t, query_lower):
-    return has_mark(track_text(t), COVER_MARKS, query_lower)
+    # «Инструментальный ансамбль «Мелодия» в исполнителях — это оркестр, который
+    # аккомпанирует певцу, а не минусовка.
+    text = re.sub(r'инструментальн\w+\s+(?:ансамбл|оркестр|квартет|трио|групп)\w*', '', track_text(t))
+    return has_mark(text, COVER_MARKS, query_lower)
 
 
 def is_variant(t, query_lower):
@@ -154,37 +229,37 @@ def search_tracks(client, query, limit=20):
     return []
 
 
+def has_lyrics(t):
+    info = t.lyrics_info
+    return bool(info and (info.has_available_text_lyrics or info.has_available_sync_lyrics))
+
+
+def track_score(t, pos, artist, level_a, level_t, query_lower):
+    # Без исполнителя выбираем из чужих друг другу записей — для караоке
+    # важнее всего, чтобы у записи был текст (так отпадают и оркестры).
+    score = 100 - pos + level_t * 15 + (has_lyrics(t) and (12 if artist else 40))
+    # Исполнитель — главный на треке, а не «при участии»: «DAVA feat.
+    # Руки Вверх» — уже другая запись.
+    names = [a.name for a in (t.artists or []) if a.name]
+    if artist and level_a == 2:
+        score += 40 if artist_level(artist, names[:1]) == 2 else 0
+    if is_variant(t, query_lower):
+        score -= 60
+    return score
+
+
 def pick_best(candidates, artist, title):
     """Лучший трек под «исполнитель — название» или None."""
     query_lower = f'{artist} {title}'.lower()
-    want_title = key(strip_title(title))
     scored = []
     for pos, t in enumerate(candidates):
-        if t.available is False:
+        if t.available is False or is_cover(t, query_lower):
             continue
-        if is_cover(t, query_lower):
-            continue
-        names = [a.name for a in (t.artists or []) if a.name]
-        if artist and not artist_matches(artist, names):
-            continue
-        have_title = key(strip_title(t.title))
-        sim = similar(want_title, have_title)
-        if want_title and not (sim >= 0.85 or (len(want_title) >= 5 and (want_title in have_title or have_title in want_title))):
-            continue
-        score = 100 - pos
-        if sim == 1.0:
-            score += 30
-        # Исполнитель — главный на треке, а не «при участии»: «DAVA feat.
-        # Руки Вверх» — уже другая запись.
-        if artist and names and artist_matches(artist, names[:1]):
-            score += 40
-        if is_variant(t, query_lower):
-            score -= 60
-        scored.append((score, t))
-    if not scored:
-        return None
-    scored.sort(key=lambda x: -x[0])
-    return scored[0][1]
+        level_a = artist_level(artist, [a.name for a in (t.artists or []) if a.name]) if artist else 2
+        level_t = title_level(title, t)
+        if level_a == 2 and level_t:
+            scored.append((track_score(t, pos, artist, level_a, level_t, query_lower), t))
+    return max(scored, key=lambda x: x[0])[1] if scored else None
 
 
 def track_meta(t):
@@ -196,7 +271,117 @@ def track_meta(t):
         'artist': ', '.join(a.name for a in (t.artists or []) if a.name),
         'album': album.title if album else '',
         'cover': cover_url(t.cover_uri or (album.cover_uri if album else '')),
+        'version': t.version or '',
+        'duration': round((t.duration_ms or 0) / 1000),
     }
+
+
+# ---------------------------------------------------------------------------
+# Строка списка -> что искать
+# ---------------------------------------------------------------------------
+# Списки присылают как попало: «1. «Пять минут» — Людмила Гурченко», «Любэ -
+# Конь», «Три белых коня — из к/ф «Чародеи»», «Ой, мороз, мороз». Поэтому
+# порядок «исполнитель/название» не угадываем: пробуем оба, а верным считаем
+# тот, при котором в Яндексе совпало и то и другое.
+QUOTED = r'«[^«»]*(?:«[^«»]*»[^«»]*)*»|"[^"]*"|“[^“”]*”|„[^„“”]*[“”]'
+# «из к/ф …» — подсказка, откуда песня, а не исполнитель.
+SOURCE = (r'(?:(?:песн\w+|музыка|саундтрек)\s+)?(?:из|к)\s+(?:[кмхт]\s*/\s*[фс]\b|(?:теле|мульт|кино)?(?:фильм|сериал)\w*'
+          r'|мультик\w*|мюзикл\w*|сказки\b|спектакл\w*|оперетт\w*|[«"“„])'
+          r'|[кмхт]\s*/\s*[фс]\b|(?:мультфильм|кинофильм|фильм|сериал|мюзикл)\s*[«"“„]|OST\b|саундтрек\b')
+NO_ARTIST = re.compile(
+    r'(?:(?:рус\w*|украинск\w*|цыганск\w*)\s+)?нар(?:одн\w*|\.)(?:\s+песн\w*)?|(?:детск|новогодн|рождественск)\w+\s+песн\w+'
+    r'|(?:автор|исполнитель)\s+неизвест\w+|неизвестный\s+исполнитель|разные\s+исполнители|various\s+artists|unknown(?:\s+artist)?',
+    re.I)
+
+
+def plain(s):
+    """Без кавычек, лишних пробелов и знаков по краям."""
+    s = re.sub(r'[«»"“”„]', ' ', s or '')
+    return re.sub(r'\s+', ' ', s).strip(' \t,;:.–—-|')
+
+
+def split_parts(s):
+    """Делит строку по тире, но не внутри кавычек: «Ну, погоди — 2» цело."""
+    masked = re.sub(QUOTED, lambda m: '\0' * len(m.group()), s)
+    parts, last = [], 0
+    for m in re.finditer(r'\s*[—–−|\t]\s*|\s+-+\s*|\s*-+\s+', masked):
+        parts.append(s[last:m.start()])
+        last = m.end()
+    parts.append(s[last:])
+    return [p.strip() for p in parts if key(p)]
+
+
+def parse_line(raw):
+    """Строка -> {'pairs': [(исполнитель, название), …], 'hint': …, 'extra': […]}.
+    Пары идут от более вероятной; исполнитель '' — в строке его нет."""
+    s = (raw or '').replace('\u00a0', ' ').replace('\ufeff', '')
+    s = re.sub('[\U0001F000-\U0001FAFF\u2600-\u27BF\uFE0F\u200B-\u200D]', ' ', s)
+    s = re.sub(r'\.(?:mp3|m4a|wav|ogg|flac)\s*$', '', s, flags=re.I)
+    s = re.sub(r'@\w+|\b(?:https?://)?t\.me/\S+', ' ', s)  # подпись бота в имени файла
+    if ' ' not in s.strip():
+        s = s.replace('_', ' ')
+    s = re.sub(r'^[\s•·*▪◦●■—–-]+', '', s)
+    s = re.sub(r'^(?:№\s*)?\d{1,3}\s*[.)\]:](?=\D)|^№\s*\d{1,3}\s|^\d{1,3}\t', '', s)
+    s = re.sub(r'\s[\[(]?\d{1,2}:\d{2}[\])]?\s*$', '', s).strip()
+
+    hints, extra = [], []
+
+    def bracket(m):
+        inner = m.group(1)
+        src = re.match(r'\s*(?:' + SOURCE + ')', inner, flags=re.I)
+        if src:
+            hints.append(plain(inner[src.end():]))
+        elif plain(inner):
+            extra.append(plain(inner))
+        return ' '
+    no_brackets = re.sub(r'[(\[]([^)\]]*)[)\]]', bracket, s)
+    parts = []
+    for p in split_parts(no_brackets):
+        src = re.search(r'(?:^|,\s*|\s)(?:' + SOURCE + ')', p, flags=re.I)
+        if src:
+            hints.append(plain(p[src.end():]))
+            p = p[:src.start()]
+        if key(p):
+            parts.append(p.strip())
+    if len(parts) > 2 and re.fullmatch(r'\d{1,3}', plain(parts[0])):
+        parts = parts[1:]
+    if len(parts) > 1:
+        parts = [p for p in parts if not NO_ARTIST.fullmatch(plain(p))] or parts
+
+    # order — что в строке стоит первым; None — по самой строке не понять.
+    pairs, order = [], ('title' if hints and len(parts) == 1 else None)
+    if len(parts) > 1:
+        a, b = parts[0], ' - '.join(parts[1:])
+        straight, swapped = (plain(a), plain(b)), (plain(b), plain(a))
+        a_quoted, b_quoted = re.match(QUOTED, a), re.match(QUOTED, b)
+        pairs = [swapped, straight] if a_quoted and not b_quoted else [straight, swapped]
+        if bool(a_quoted) != bool(b_quoted):
+            order = 'title' if a_quoted else 'artist'
+    elif parts:
+        p = parts[0]
+        inner = re.search(QUOTED, p)
+        outer = plain(p[:inner.start()] + ' ' + p[inner.end():]) if inner else ''
+        if key(outer):  # Людмила Гурченко «Пять минут»
+            pairs = [(outer, plain(inner.group()))]
+        else:
+            pairs = [(e, plain(p)) for e in extra] + [('', plain(p))]
+    elif extra or plain(s):
+        pairs = [('', extra[0] if extra else plain(s))]
+    return {'pairs': pairs, 'order': order, 'first': plain(parts[0]) if len(parts) > 1 else '',
+            'hint': ' '.join(h for h in hints if h), 'extra': extra, 'text': plain(' '.join(parts))}
+
+
+def whole_line_match(text, t):
+    """Строка без тире: «Пять минут Людмила Гурченко». Подходит, если она
+    целиком складывается из названия и исполнителя трека."""
+    line = words(text)
+    title = words(strip_title(t.title))
+    rest = [w for w in line if w not in title]
+    if not title or not rest or not all(w in line for w in title):
+        return ''
+    names = [a.name for a in (t.artists or []) if a.name]
+    known = [w for n in names for w in words(n)]
+    return ', '.join(names) if all(any(same_word(w, k) for k in known) for w in rest) and max(map(len, rest)) > 2 else ''
 
 
 # ---------------------------------------------------------------------------
@@ -260,23 +445,123 @@ def do_search(query, limit=8):
     return {'tracks': [track_meta(t) for t in found[:limit]]}
 
 
-def do_match(artist, title, with_lyrics=True):
+def do_line(raw):
+    """Одна строка списка. status:
+      exact  — исполнитель и название совпали, можно брать;
+      guess  — исполнителя в строке нет, взяли самую известную запись;
+      choose — уверенности нет, выбирает человек (options);
+      none   — ничего похожего.
+    order — что в строке первым, название или исполнитель: в одном списке
+    порядок обычно один, и страница по остальным строкам понимает, какие
+    варианты спорной строки показать первыми (side у варианта)."""
+    p = parse_line(raw)
+    if not p['pairs']:
+        return {'status': 'none', 'options': [], 'why': 'empty'}
     client = make_client()
-    candidates = search_tracks(client, f'{artist} {title}'.strip())
-    best = pick_best(candidates, artist, title)
-    if not best:
-        q = f'{artist} {title}'.lower()
-        covers_only = any(is_cover(t, q) for t in candidates)
-        return {
-            'error': ('в Яндекс.Музыке нет оригинала — только каверы и караоке-версии'
-                      if covers_only else 'трек этого исполнителя не найден в Яндекс.Музыке'),
-            'notFound': True,
-            'coversOnly': covers_only,
-        }
-    out = track_meta(best)
-    if with_lyrics:
-        out['lyrics'] = fetch_lyrics(best.id)
-    return {'track': out}
+    q = ' '.join([p['text'], p['hint']] + p['extra']).lower()
+    has_artist = all(a for a, _ in p['pairs'])
+    pool, seen = [], set()
+
+    def collect(query):
+        fresh = []
+        for t in search_tracks(client, query):
+            if t.id not in seen and t.available is not False:
+                seen.add(t.id)
+                fresh.append(t)
+        pool.extend(fresh)
+
+    def best_exact():
+        found = []
+        for pos, t in enumerate(pool):
+            if is_cover(t, q):
+                continue
+            names = [a.name for a in (t.artists or []) if a.name]
+            for artist, title in p['pairs']:
+                level_t = title_level(title, t)
+                if artist and level_t and artist_level(artist, names) == 2:
+                    found.append((track_score(t, pos, artist, 2, level_t, q), t, artist, title))
+            if len(p['pairs']) == 1 and not p['pairs'][0][0] and whole_line_match(p['text'], t):
+                found.append((track_score(t, pos, '', 0, 3, q), t, '', t.title))
+        return max(found, key=lambda x: x[0]) if found else None
+
+    def from_source(t):
+        text = words(track_text(t))
+        want = [w for w in words(p['hint']) if len(w) > 2]
+        return bool(want) and all(any(same_word(w, v) for v in text) for w in want)
+
+    # От самого точного запроса к более широким; нашли точно — дальше не идём.
+    title = p['pairs'][0][1]
+    queries = [' '.join(x for x in (p['text'], p['hint']) if x)]
+    if p['extra']:
+        queries.append(' '.join([title] + p['extra']))
+    queries += [t for _, t in p['pairs']]
+    exact = None
+    for query in dict.fromkeys(queries):
+        collect(query)
+        exact = best_exact()
+        if exact:
+            break
+
+    chosen, typed, status = None, {'artist': p['pairs'][0][0], 'title': title}, 'choose'
+    if exact:
+        _, chosen, artist, typed_title = exact
+        artist = re.sub(r'^(?:группа|гр\.|певица|певец)\s+', '', artist, flags=re.I)
+        typed, status = {'artist': artist, 'title': typed_title}, 'exact'
+    elif not has_artist:
+        found = [(track_score(t, pos, '', 0, title_level(title, t), q) + (80 if from_source(t) else 0), t)
+                 for pos, t in enumerate(pool)
+                 if title_level(title, t) >= 2 and not is_cover(t, q) and not is_variant(t, q)]
+        if found:
+            chosen, status = max(found, key=lambda x: x[0])[1], 'guess'
+            typed['artist'] = ''
+
+    def side(title):
+        return 'title' if title == p['first'] else 'artist'
+
+    def closeness(pos, t):
+        """Насколько трек похож на строку и при каком порядке сторон."""
+        names = [a.name for a in (t.artists or []) if a.name]
+        near, title = max((title_similarity(tt, t) * 60 + (15 if title_level(tt, t) == 3 else 0)
+                           + (artist_level(a, names) * 15 if a else 0), tt) for a, tt in p['pairs'])
+        near += (40 if from_source(t) else 0) + (10 if has_lyrics(t) else 0) - (30 if is_variant(t, q) else 0)
+        return near - pos * 0.5, title
+
+    def own(t):  # перезапись самого исполнителя — не чужой кавер
+        names = [a.name for a in (t.artists or []) if a.name]
+        return any(a and artist_level(a, names) == 2 for a, _ in p['pairs'])
+    originals = [(*closeness(i, t), t) for i, t in enumerate(pool)
+                 if (own(t) or not is_cover(t, q))
+                 # песня уже выбрана — «другая версия» это только она же
+                 and (chosen is None or (t.id != chosen.id and title_level(typed['title'], t) >= 2))]
+    originals.sort(key=lambda x: -x[0])
+    # Одну и ту же запись перевыпускают в десятке сборников — показываем раз.
+    options, shown = [], set()
+    for _, near_title, t in originals:
+        m = track_meta(t)
+        k = (key(m['artist']), key(strip_title(m['title'])), key(m['version']))
+        if k in shown:
+            continue
+        shown.add(k)
+        m['side'] = side(near_title)
+        # По шесть на каждый порядок сторон, чтобы ни один не вытеснил другой.
+        if sum(o['side'] == m['side'] for o in options) < 6:
+            options.append(m)
+    out = {'status': status if (chosen or options) else 'none', 'typed': typed, 'options': options,
+           'order': p['order'] or (side(typed['title']) if status == 'exact' and p['first'] else None)}
+    if chosen:
+        out['track'] = track_meta(chosen)
+        out['track']['lyrics'] = fetch_lyrics(chosen.id)
+    elif not options:
+        out['why'] = 'covers' if pool else 'empty'
+    else:
+        out['why'] = 'artist' if any(title_level(tt, t) >= 2 for _, tt in p['pairs'] for *_, t in originals) else 'similar'
+    return out
+
+
+def do_lyrics(artist, title):
+    client = make_client()
+    best = pick_best(search_tracks(client, f'{artist} {title}'.strip()), artist, title)
+    return {'lyrics': fetch_lyrics(best.id), 'trackId': track_meta(best)['trackId']} if best else {'lyrics': ''}
 
 
 def do_download_track(t, out_path):
@@ -329,13 +614,11 @@ def main():
     try:
         if mode == 'search':
             out = do_search(args[1])
-        elif mode == 'match':
-            out = do_match(args[1], args[2] if len(args) > 2 else '')
+        elif mode == 'line':
+            out = do_line(args[1])
         elif mode == 'lyrics':
-            # lyrics "<исполнитель>" "<название>" — текст того же трека, что
-            # выбрал бы match. Старый вызов одной строкой тоже понимаем.
-            m = do_match(args[1], args[2]) if len(args) > 2 else do_match('', args[1])
-            out = {'lyrics': m['track'].get('lyrics', ''), 'trackId': m['track']['trackId']} if 'track' in m else {'lyrics': ''}
+            # Старый вызов одной строкой, без исполнителя, тоже понимаем.
+            out = do_lyrics(args[1], args[2]) if len(args) > 2 else do_lyrics('', args[1])
         elif mode == 'lyrics_id':
             out = {'lyrics': fetch_lyrics(args[1])}
         elif mode == 'download':
