@@ -1485,7 +1485,10 @@ async function yandexLines(query){
   return lines.length>=4 ? { lyrics:lines.map(l=>l.text).join('\n'), lines, syncPct:100, diff:d.diff } : null;
 }
 const audioLength=url=>new Promise((ok,fail)=>{ const a=new Audio(); a.preload='metadata';
-  a.onloadedmetadata=()=>ok(a.duration); a.onerror=()=>fail(new Error('музыка не открылась')); a.src=url; });
+  // Длина известна — загрузку бросаем, иначе песни докачиваются целиком и очередь стоит.
+  const end=()=>{ a.onloadedmetadata=a.onerror=null; a.removeAttribute('src'); a.load(); };
+  a.onloadedmetadata=()=>{ const d=a.duration; end(); ok(d); };
+  a.onerror=()=>{ end(); fail(new Error('музыка не открылась')); }; a.src=url; });
 /* Та ли это запись: одни и те же строки должны начинаться с одним и тем же
    сдвигом. Возвращает сдвиг в секундах или null, если записи разные. */
 function lineShift(ya, own){
@@ -1504,8 +1507,8 @@ async function fixTimed(t){
   const ya=await yandexLines({ artist:t.artist, title:strip(t.title), duration:await audioLength(t.audioUrl) });
   if(!ya) return ['bad','готовой разметки нет, осталась прежняя'];
   const shift=lineShift(ya.lines, t.lines||[]);
-  // Своя разметка слишком плоха для сверки — верим длине записи до секунды.
-  if(shift==null && !(ya.diff<=1 && !(t.syncPct>=SYNC_OK))) return ['bad','в Яндексе другая запись, осталась прежняя'];
+  // Своя разметка для сверки плоха, но длина совпала до десятых — запись та же.
+  if(shift==null && ya.diff>.3 && !(ya.diff<=1 && !(t.syncPct>=SYNC_OK))) return ['bad','в Яндексе другая запись, осталась прежняя'];
   if(shift!=null && Math.abs(shift)>.7) ya.lines.forEach(l=>timeLine(l, Math.max(0,l.start+shift), Math.max(.3,l.end+shift)));
   const hook=findHook(ya.lines);                                    // припев, отмеченный руками, не трогаем
   await apiPatchTrack(t.id, { lyrics:ya.lyrics, lines:ya.lines, syncPct:100, draft:false, ...(hook && (!(+t.hook>0) || t.hook===findHook(t.lines)) ? { hook } : {}) });
